@@ -19,6 +19,13 @@ test('follower query stays on the private API across opaque cursors', async t =>
   assert.deepEqual(await Array.fromAsync(followersOf(7)), [1, 2])
 })
 
+test("Neynar's [null,null] end cursor ends a listing instead of looping", async t => {
+  const pages = [{ messages: [link(1)], nextPageToken: 'Zmlyc3Q=' }, { messages: [link(2)], nextPageToken: 'W251bGwsbnVsbF0=' }]
+  t.mock.method(globalThis, 'fetch', async () => Response.json(pages.shift()))
+  assert.deepEqual(await Array.fromAsync(followersOf(7)), [1, 2])
+  assert.equal(pages.length, 0) // no request after the end cursor
+})
+
 test('incomplete or cross-network data aborts collection', async t => {
   const replies = [{ messages: [] , nextPageToken: 'a' }, { messages: [], nextPageToken: 'a' },
     { messages: [{ data: { ...link(2).data, network: 'FARCASTER_NETWORK_TESTNET' } }] }]

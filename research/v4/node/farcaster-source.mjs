@@ -9,6 +9,8 @@ const HEADERS = process.env.SNAPCHAIN_API_KEY ? { 'x-api-key': process.env.SNAPC
 const get = url => fetch(url, { headers: HEADERS, redirect: 'error', signal: AbortSignal.timeout(15000) })
 
 export const FARCASTER_EPOCH = 1609459200 // Farcaster message timestamps count seconds from here.
+// Neynar's hosted API ends a listing with this cursor (base64 of "[null,null]") instead of omitting it.
+const END_CURSOR = 'W251bGwsbnVsbF0='
 
 function validFid(fid) {
   if (!Number.isSafeInteger(fid) || fid < 1) throw Error('Invalid Farcaster FID')
@@ -33,7 +35,7 @@ async function* messages(method, query, expectedType) {
       validFid(message.data.fid)
       yield message
     }
-    if (!page.nextPageToken) return // Snapchain omits the optional cursor at EOF.
+    if (!page.nextPageToken || page.nextPageToken === END_CURSOR) return // Snapchain omits the cursor at EOF, Neynar sends END_CURSOR.
     if (seen.has(page.nextPageToken)) throw Error('Snapchain pagination loop')
     seen.add(page.nextPageToken)
     url.searchParams.set('pageToken', page.nextPageToken)
