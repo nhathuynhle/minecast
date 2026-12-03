@@ -16,12 +16,8 @@ interface IMonthlyMiningV4 {
     function finalizeMonth(uint256 nextMonthStart) external;
 }
 
-/// @notice Community treasury. Two fixed monthly actions (odd-month airdrop, even-month burn) plus
-///         spending of the unreserved balance by stake governance through its timelock. Both spends draw on a
-///         credit in proportion to the unreserved treasury that refills linearly: a simple-majority `spend` up
-///         to 5% refilling over 30 days, a two-thirds `spendLarge` up to 20% refilling over 90 days, so even
-///         captured governance cannot empty the treasury at once. Every spend carries a deadline, so a queued
-///         spend cannot be executed long after the majority that passed it is gone.
+/// @notice Community treasury. Tokens leave it only through two fixed monthly actions decided by stake vote:
+///         odd-month airdrop to prior-month miners, even-month burn. No address, Governor or timelock can spend it.
 ///         Airdrops go only to miners who held at least a third of that month's mining staked when the
 ///         round opened; unclaimed and ineligible shares return to the treasury after the claim window.
 contract MineCastOpenDaoV4 is ReentrancyGuard {
@@ -31,13 +27,8 @@ contract MineCastOpenDaoV4 is ReentrancyGuard {
     uint256 public constant AIRDROP_WINDOW = 90 days;
     uint256 public constant AIRDROP_BPS = 1000;
     uint256 public constant BURN_BPS = 500;
-    uint256 public constant SPEND_PERIOD = 30 days;
-    uint256 public constant SPEND_CAP_BPS = 500;
-    uint256 public constant LARGE_SPEND_BPS = 2000;
-    uint256 public constant LARGE_SPEND_REFILL = 90 days;
     TokenCastOpenV4 public immutable token;
     IMineCastStakingV4 public immutable staking;
-    address public immutable governance;
 
     struct Round {
         uint64 snapshotTime;
@@ -58,33 +49,21 @@ contract MineCastOpenDaoV4 is ReentrancyGuard {
     mapping(uint256 month => Round) public rounds;
     mapping(uint256 month => mapping(address => bool)) public voted;
     mapping(uint256 month => mapping(address => bool)) public collected;
-    /// @notice Unused spend credit in basis points of the unreserved treasury, as of the matching timestamp.
-    uint256 public spendCredit = SPEND_CAP_BPS;
-    uint64 public spendAt;
-    uint256 public largeSpendCredit = LARGE_SPEND_BPS;
-    uint64 public largeSpendAt;
 
     error InvalidRound();
     error InvalidVote();
     error NothingToClaim();
-    error Unauthorized();
     error NotEligible();
-    error SpendCapExceeded();
-    error Expired();
     event Opened(uint256 indexed month, uint256 miningMonth, bool airdrop, uint256 budget, uint256 snapshotTime);
     event VoteCast(uint256 indexed month, address indexed voter, bool yes, uint256 weight);
     event Settled(uint256 indexed month, bool passed);
     event AirdropClaimed(uint256 indexed month, address indexed miner, uint256 amount);
     event ReserveReleased(uint256 indexed month, uint256 amount);
-    event Spent(address indexed to, uint256 amount);
 
-    constructor(TokenCastOpenV4 token_, IMineCastStakingV4 staking_, address governance_) {
-        if (address(staking_.token()) != address(token_) || governance_ == address(0)) revert InvalidRound();
+    constructor(TokenCastOpenV4 token_, IMineCastStakingV4 staking_) {
+        if (address(staking_.token()) != address(token_)) revert InvalidRound();
         token = token_;
         staking = staking_;
-        governance = governance_;
-        spendAt = uint64(block.timestamp);
-        largeSpendAt = uint64(block.timestamp);
     }
 
     /// @notice Permissionless monthly vote; odd months air to prior-month miners, even months burn.
@@ -179,43 +158,5 @@ contract MineCastOpenDaoV4 is ReentrancyGuard {
         reserved -= remainder;
         r.remaining = 0;
         emit ReserveReleased(month, remainder);
-    }
-
-    /// @notice Stake governance funds work (grants, node incentives, liquidity) from the unreserved
-    ///         treasury. Monthly airdrop/burn reservations can never be spent this way.
-    /// @notice Ordinary spending by simple majority: up to 5% of the unreserved treasury, refilling over 30 days.
-    function spend(address to, uint256 amount, uint256 deadline) external nonReentrant {
-        if (msg.sender != governance) revert Unauthorized();
-        if (block.timestamp > deadline) revert Expired();
-        spendCredit = _draw(spendCredit, spendAt, SPEND_CAP_BPS, SPEND_PERIOD, amount);
-        spendAt = uint64(block.timestamp);
-        _spend(to, amount);
-    }
-
-    /// @notice Larger spending, only reachable through a two-thirds Governor vote: up to 20% of the unreserved
-    ///         treasury, refilling over 90 days.
-    function spendLarge(address to, uint256 amount, uint256 deadline) external nonReentrant {
-        if (msg.sender != governance) revert Unauthorized();
-        if (block.timestamp > deadline) revert Expired();
-        largeSpendCredit = _draw(largeSpendCredit, largeSpendAt, LARGE_SPEND_BPS, LARGE_SPEND_REFILL, amount);
-        largeSpendAt = uint64(block.timestamp);
-        _spend(to, amount);
-    }
-
-    /// @dev Credit is in basis points of the unreserved treasury and refills linearly up to `capBps`.
-    function _draw(uint256 credit, uint256 since, uint256 capBps, uint256 refill, uint256 amount) private view returns (uint256) {
-        uint256 unreserved = token.balanceOf(address(this)) - reserved;
-        if (amount == 0 || amount > unreserved) revert InvalidRound();
-        credit += (block.timestamp - since) * capBps / refill;
-        if (credit > capBps) credit = capBps;
-        uint256 cost = (amount * 10_000 + unreserved - 1) / unreserved; // rounded up
-        if (cost > credit) revert SpendCapExceeded();
-        return credit - cost;
-    }
-
-    function _spend(address to, uint256 amount) private {
-        if (to == address(0) || amount == 0 || amount > token.balanceOf(address(this)) - reserved) revert InvalidRound();
-        IERC20(address(token)).safeTransfer(to, amount);
-        emit Spent(to, amount);
     }
 }

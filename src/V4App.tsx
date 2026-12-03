@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { encodeFunctionData, getAddress, isAddress, parseUnits, zeroAddress, type Address } from "viem"
+import { getAddress, isAddress, parseUnits, zeroAddress, type Address } from "viem"
 import { base, baseSepolia } from "viem/chains"
 import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, ArrowDownToLine, Send, BookOpen, Info } from "lucide-react"
 import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
 import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, claimableDays, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Proposal } from "./lib/v4/read"
-import { daoAbi } from "./lib/v4/abi"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
 import { useLiveStats } from "./lib/v4/use-live-stats"
@@ -60,9 +59,6 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [dao, setDao] = useState<V4Dao | null>(null)
   const [gov, setGov] = useState<V4Governance | null>(null)
   const [govError, setGovError] = useState("")
-  const [proposalTo, setProposalTo] = useState("")
-  const [proposalAmount, setProposalAmount] = useState("")
-  const [proposalText, setProposalText] = useState("")
   const [sessions, setSessions] = useState<V4Session[]>([])
   const [eligible, setEligible] = useState(false)
   const [ready, setReady] = useState<bigint[]>([]) // earlier days this wallet can claim now
@@ -190,20 +186,6 @@ function ConnectedV4({ config }: { config: V4Config }) {
     actionBusy.current = true; setBusy(true)
     try { const ok = await executeV4Action(client, config, account, action, updateTransaction, remember); if (accountRef.current === account) await refresh(); return ok }
     finally { actionBusy.current = false; setBusy(false) }
-  }
-  // A treasury proposal pays one recipient from the DAO; above what a majority may spend now it becomes spendLarge (two thirds).
-  const proposalWei = (() => { try { return /^\d+(\.\d{1,18})?$/.test(proposalAmount.trim()) ? parseUnits(proposalAmount.trim(), 18) : null } catch { return null } })()
-  const proposalLarge = !!gov && proposalWei !== null && proposalWei > gov.treasury.capRemaining
-  const canPropose = !!gov && (gov.votes >= gov.threshold || !!gov.nodeKey)
-  const proposalValid = !!gov && isAddress(proposalTo.trim()) && proposalWei !== null && proposalWei > 0n && proposalWei <= gov.treasury.unreserved && proposalText.trim().length >= 10
-  async function submitProposal() {
-    if (!gov || !network || !proposalValid || proposalWei === null) return
-    // The spend must run within two weeks of the earliest moment it can (vote, then timelock), or it expires.
-    const deadline = network.timestamp + gov.votingDelay + gov.votingPeriod + gov.timelockDelay + 14n * 86_400n
-    const data = encodeFunctionData({ abi: daoAbi, functionName: proposalLarge ? "spendLarge" : "spend", args: [getAddress(proposalTo.trim()), proposalWei, deadline] })
-    const ok = await transact({ kind: "propose", targets: [config.dao], values: [0n], calldatas: [data], description: proposalText.trim(),
-      nodeKey: gov.votes < gov.threshold ? gov.nodeKey : undefined })
-    if (ok) { setProposalTo(""); setProposalAmount(""); setProposalText("") }
   }
   async function checkPending() {
     if (!pending || actionBusy.current) return
@@ -366,8 +348,8 @@ function ConnectedV4({ config }: { config: V4Config }) {
         </Card>
         {config.governor && <Card title="Treasury" help={() => setGuide("treasury")}>
           {gov ? <><dl className="v4-stats"><Stat label="Balance">{tokens(gov.treasury.balance, 0)}</Stat><Stat label="Reserved for monthly votes">{tokens(gov.treasury.reserved, 0)}</Stat>
-            <Stat label="Majority can still spend">{tokens(gov.treasury.capRemaining, 0)}</Stat><Stat label="Two thirds can spend">{tokens(gov.treasury.largeRemaining, 0)}</Stat></dl>
-            <p className="v4-muted">Both limits refill gradually after each spend.</p></>
+</dl>
+            <p className="v4-muted">Only the monthly airdrop and burn votes move these tokens. No proposal can spend them.</p></>
             : <p className="v4-muted">{govError || "Reading the treasury…"}</p>}
         </Card>}
         {gov && <Card title="Proposals">
@@ -378,10 +360,9 @@ function ConnectedV4({ config }: { config: V4Config }) {
               : p.state === "Queued" ? `Executable from ${date(p.eta)}` : ""
             return <div key={String(p.id)} className="v4-proposal">
               <div className="v4-row"><h3>{p.description.split("\n")[0].slice(0, 120)}</h3><span className="mc-era">{p.state}</span></div>
-              <ul className="v4-muted">{p.actions.map((a, i) => <li key={i}>{a.kind === "call" ? `Contract call ${a.label} on ${short(a.target)}`
-                : `Pay ${tokens(a.amount, 0)} CAST to ${short(a.to)}${a.kind === "spendLarge" ? " (above the 5% cap)" : ""}`}</li>)}</ul>
+              <ul className="v4-muted">{p.actions.map((a, i) => <li key={i}>{`Contract call ${a.label} on ${short(a.target)}`}</li>)}</ul>
               <dl className="v4-stats"><Stat label="For">{tokens(p.forVotes, 0)}</Stat><Stat label="Against">{tokens(p.againstVotes, 0)}</Stat>
-                <Stat label="Quorum (for + abstain)">{p.state === "Pending" ? "—" : tokens(p.quorum, 0)}</Stat><Stat label="To pass">{p.supermajority ? "Two thirds" : "Majority"}</Stat></dl>
+                <Stat label="Quorum (for + abstain)">{p.state === "Pending" ? "—" : tokens(p.quorum, 0)}</Stat><Stat label="To pass">Two thirds</Stat></dl>
               {when && <p className="v4-muted">{when}</p>}
               {open && p.voted && <p className="v4-success">Your vote is recorded.</p>}
               {open && !p.voted && <div className="v4-actions">{([1, 0, 2] as const).map(support => <Button key={support} secondary={support !== 1} disabled={locked || p.power === 0n}
@@ -393,16 +374,6 @@ function ConnectedV4({ config }: { config: V4Config }) {
               <details><summary>Full proposal</summary><p className="v4-pre">{p.description}</p><p className="v4-muted">Proposed by {short(p.proposer)}</p></details>
             </div>
           })}
-        </Card>}
-        {gov && <Card title="New treasury proposal">
-          <label>Recipient<input value={proposalTo} placeholder="0x…" onChange={e => setProposalTo(e.target.value)} /></label>
-          <label>Amount (CAST)<input inputMode="decimal" placeholder="0" value={proposalAmount} onChange={e => setProposalAmount(e.target.value)} /></label>
-          <label>Description<textarea rows={4} maxLength={4000} value={proposalText} placeholder="What the money is for, who receives it and how results will be reported. The first line is the title." onChange={e => setProposalText(e.target.value)} /></label>
-          {proposalWei !== null && proposalWei > 0n && <p className="v4-muted">{proposalWei > gov.treasury.unreserved ? "More than the unreserved treasury."
-            : proposalLarge ? "Needs two thirds: above the 5% a majority may spend this period." : "A simple majority decides."}
-            {" "}Voting opens in {span(gov.votingDelay)}, lasts {span(gov.votingPeriod)}, then {span(gov.timelockDelay)} of timelock.</p>}
-          {!canPropose && <p className="v4-muted">{`Needs ${tokens(gov.threshold, 0)} voting power or an active node. You have ${tokens(gov.votes, 0)}.`}</p>}
-          <Button disabled={locked || !canPropose || !proposalValid} onClick={() => void submitProposal()}>Submit proposal</Button>
         </Card>}
       </>}
     </main>}

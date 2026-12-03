@@ -49,7 +49,7 @@ Nguồn dữ liệu là Snapchain read node tự đồng bộ và kiểm tra ch�
 
 Dev được premine 2,1 triệu để có nguồn token nạp cọc; token không tự chuyển vào registry. Operator khác có thể dùng token đã đào, mua hoặc được chuyển, không có BootstrapBondVault hay ETH collateral. Không cần có pool trước mining. Token trong pool, số dư ví và vị thế LP không có quyền xác nhận; chỉ token thực nạp escrow và active mới tính vào snapshot. Registry/quorum dưới đây vẫn chưa được thực thi onchain.
 
-- Tiền gửi mới chờ 7 ngày rồi có hiệu lực ở kỳ tiếp theo. Thời gian 7 ngày là tham số nghiên cứu, không phải bảo đảm chống mua chuộc hay cá voi.
+- Tiền gửi mới chờ 3 ngày (7 ngày trong bản đề xuất gốc, hạ xuống ngày 2/12/2026) rồi có hiệu lực ở kỳ tiếp theo. Thời gian chờ là tham số nghiên cứu, không phải bảo đảm chống mua chuộc hay cá voi.
 - Mỗi ngày dùng snapshot cố định của các khoản cọc đã hoạt động tại ranh giới bắt đầu ngày. Danh sách, khóa ký, số cọc và tổng trọng số phải có bằng chứng từ Base; relayer không được tự chọn danh sách nhỏ hơn.
 - Chụp snapshot có thể gọi trễ nhưng phải truy vấn checkpoint lịch sử đúng ranh giới. Không dùng danh sách của lúc người gọi bấm nút và không cần giao dịch đúng một giây cụ thể.
 - Yêu cầu rút có hiệu lực khỏi các kỳ tương lai tại ranh giới tiếp theo. Cọc tiếp tục bị khóa ít nhất 30 ngày từ ngày cuối có trách nhiệm, và dài hơn nếu còn vụ việc chưa xử lý. Top-up, đổi khóa, rút một phần không được xóa trách nhiệm cũ hoặc nhân đôi trọng số.

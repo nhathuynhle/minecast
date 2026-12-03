@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createTestClient, http, publicActions, walletActions, parseEther, keccak256, toHex, zeroAddress, zeroHash, getAddress, getContractAddress, encodeFunctionData } from 'viem'
+import { createTestClient, http, publicActions, walletActions, parseEther, keccak256, toHex, zeroAddress, zeroHash, getAddress, getContractAddress, encodeFunctionData, parseAbi } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { foundry } from 'viem/chains'
 import { compileOpen } from './compile-open.mjs'
@@ -70,9 +70,9 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
   // The timelock's only proposer is the governor deployed three transactions later.
   const governorAt = getContractAddress({ from: admin, nonce: BigInt(await c.getTransactionCount({ address: admin }) + 3) })
   const timelock = await deploy('TimelockController', [GOVERNANCE_DELAY, [governorAt], [zeroAddress], zeroAddress])
-  const dao = await deploy('MineCastOpenDaoV4', [token.address, staking.address, timelock.address])
+  const dao = await deploy('MineCastOpenDaoV4', [token.address, staking.address])
   const mining = await deploy('MineCastOpenDistributorV4', [token.address, registry.address, staking.address, dao.address])
-  const governor = await deploy('MineCastGovernorV4', [staking.address, timelock.address, registry.address, dao.address, 10, 50])
+  const governor = await deploy('MineCastGovernorV4', [staking.address, timelock.address, registry.address, 10, 50])
   same(governor.address, governorAt)
   await send(token, 'finalizeDistributor', [mining.address, timelock.address])
   async function bond(key, who = admin, amount = minBond) {
@@ -175,7 +175,7 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
       launchTime: Number((await now() / DAY + 15n) * DAY), pendingNonce: await c.getTransactionCount({ address: admin, blockTag: 'pending' }) }
     const currentTime = Number(await now())
     assert.throws(() => prepareDeployment({ ...config, devWallet: zeroAddress }, bundled, currentTime), /nonzero/)
-    assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 86400 }, bundled, currentTime), /8 days/)
+    assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 86400 }, bundled, currentTime), /4 days/)
     assert.throws(() => prepareDeployment({ ...config, launchTime: config.launchTime + 3600 }, bundled, currentTime), /00:00 UTC/)
     const plan = prepareDeployment(config, bundled, currentTime)
     for (const tx of plan.transactions) {
@@ -481,7 +481,7 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     await denied(mining, 'proveEquivocation', [keys[0].address, a.report, await sig(keys[0], a.report), b.report, await sig(keys[0], b.report)], outsider, 'InvalidEvidence')
   })
 
-  await scenario('the worker activates its own key once the 7-day join delay ends', async () => {
+  await scenario('the worker activates its own key once the 3-day join delay ends', async () => {
     await bond(keys[1])
     await c.setBalance({ address: keys[1].address, value: parseEther('1') })
     const ctx = { client: c, account: keys[1], distributor: mining.address, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'minecast-journal-')),
@@ -491,7 +491,7 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     assert.equal((await read(registry, 'nodes', [keys[1].address]))[5], false) // not ready yet: nothing sent
     await at(readyAt); await runPass(ctx)
     const node = await read(registry, 'nodes', [keys[1].address])
-    assert.equal(node[5], true); assert.equal(node[2], (readyAt - launch) / DAY + 1n) // counts from the next day
+    assert.equal(node[5], true); assert.equal(node[2], readyAt < launch ? 0n : (readyAt - launch) / DAY + 1n) // day 0 before launch, else the next day
     await runPass(ctx) // already active: no second transaction
   })
 
@@ -796,20 +796,19 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     await denied(registry, 'recordSignature', [keys[1].address, 30n], outsider, 'Unauthorized')
   })
 
-  await scenario('stake governance: node or 1M staker proposes, 10% quorum, 14-day timelock spends and schedules a future month', async () => {
+  await scenario('stake governance: node or 1M staker proposes, 10% quorum, 14-day timelock schedules a future month; no treasury spending', async () => {
     await initialClaims()
     const stake = parseEther('1000000')
     await send(token, 'approve', [staking.address, stake], alice); await send(staking, 'stake', [stake], alice)
     await at(launch + 36n * DAY)
     const next = await deploy('MineCastOpenDistributorV4', [token.address, registry.address, staking.address, dao.address])
-    const april = 90n, grant = parseEther('1000'), deadline = (await now()) + 45n * DAY // mining day 90 is 2030-04-01
-    const targets = [dao.address, token.address], values = [0n, 0n], datas = [
-      encodeFunctionData({ abi: dao.abi, functionName: 'spend', args: [carol, grant, deadline] }),
+    const april = 90n // mining day 90 is 2030-04-01
+    const targets = [token.address], values = [0n], datas = [
       encodeFunctionData({ abi: token.abi, functionName: 'scheduleDistributor', args: [next.address, april] })]
-    const description = 'Grant and April distributor', descHash = keccak256(toHex(description))
-    const built = buildProposal({ description, actions: [{ spend: { to: carol, amount: '1000' } },
-      { scheduleDistributor: { distributor: next.address, startDay: 90 } }] }, { dao: dao.address, token: token.address, deadline })
+    const description = 'April distributor', descHash = keccak256(toHex(description))
+    const built = buildProposal({ description, actions: [{ scheduleDistributor: { distributor: next.address, startDay: 90 } }] }, { token: token.address })
     assert.deepEqual([built.targets, built.values, built.calldatas, built.descriptionHash], [targets, values, datas, descHash])
+    assert.throws(() => buildProposal({ description, actions: [{ spend: { to: carol, amount: '1' } }] }, { token: token.address }), /Unknown action: spend/)
     await denied(governor, 'propose', [targets, values, datas, description], outsider, 'GovernorInsufficientProposerVotes')
     await denied(governor, 'proposeAsNode', [keys[0].address, targets, values, datas, description], outsider, 'GovernorRestrictedProposer')
     assert.equal(await read(governor, 'proposalCount'), 0n)
@@ -829,17 +828,18 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     await denied(governor, 'execute', [targets, values, datas, descHash], outsider)
     await at(await now() + GOVERNANCE_DELAY + 1n)
     await send(governor, 'execute', [targets, values, datas, descHash], outsider)
-    assert.equal(await read(token, 'balanceOf', [carol]), grant)
     same(await read(token, 'distributorForDay', [april - 1n]), mining.address); same(await read(token, 'distributorForDay', [april]), next.address)
     // The old contract keeps finishing its own days; only the new one opens April sessions.
     await at(launch + april * DAY + 10n)
     await denied(mining, 'startMining', [7n, castOf(7, april)], carol, 'InvalidPhase')
     await send(next, 'startMining', [7n, castOf(7, april)], carol)
-    await denied(dao, 'spend', [carol, 1n, launch + 400n * DAY], admin, 'Unauthorized')
+    // Only the monthly airdrop and burn move the treasury: the old spend call does not exist, even for the timelock.
+    const oldSpend = encodeFunctionData({ abi: parseAbi(['function spend(address to, uint256 amount, uint256 deadline)']), args: [carol, 1n, launch + 400n * DAY] })
+    await assert.rejects(c.call({ account: timelock.address, to: dao.address, data: oldSpend }))
     await denied(token, 'scheduleDistributor', [next.address, 120n], admin, 'Unauthorized')
   })
 
-  await scenario('governance guards: delegation, quorum floor, two thirds for rule changes, one live proposal each', async () => {
+  await scenario('governance guards: delegation, quorum floor, two thirds for every proposal, one live proposal each', async () => {
     await initialClaims()
     for (const [who, amount] of [[alice, parseEther('1000000')], [bob, parseEther('600000')]]) {
       await send(token, 'approve', [staking.address, amount], who); await send(staking, 'stake', [amount], who)
@@ -852,7 +852,6 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     const t = await now() - 1n
     assert.equal(await read(staking, 'votingPowerAt', [carol, t]), parseEther('1000000'))
     assert.equal(await read(staking, 'votingPowerAt', [alice, t]), 0n)
-    const grant = n => [[dao.address], [0n], [encodeFunctionData({ abi: dao.abi, functionName: 'spend', args: [carol, n, launch + 400n * DAY] })]]
     const next = await deploy('MineCastOpenDistributorV4', [token.address, registry.address, staking.address, dao.address])
     const rule = [[token.address], [0n], [encodeFunctionData({ abi: token.abi, functionName: 'scheduleDistributor', args: [next.address, 90n] })]]
     async function propose(actions, description) {
@@ -865,59 +864,15 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
       await at(await now() + 51n)
       return read(governor, 'state', [id])
     }
-    const a = await propose(grant(1n), 'Spend A')
-    await denied(governor, 'proposeAsNode', [keys[0].address, ...grant(2n), 'Spend B'], admin, 'ProposerHasLiveProposal')
-    assert.equal(await read(governor, 'needsSupermajority', [a]), false)
-    assert.equal(await vote(a, [[carol, 1], [bob, 0]]), 4) // 1M for vs 0.6M against: majority, and above the floor
+    const a = await propose(rule, 'April distributor A')
+    await denied(governor, 'proposeAsNode', [keys[0].address, ...rule, 'April distributor B'], admin, 'ProposerHasLiveProposal')
+    assert.equal(await vote(a, [[carol, 1], [bob, 0]]), 3) // 62.5% for: a majority, but every proposal needs two thirds
     // 1% of released supply is far above the stake, so the floor is half of all voting power (1.6M / 2).
     assert.equal(await read(governor, 'proposalQuorum', [a]), parseEther('800000'))
-    const r = await propose(rule, 'April distributor')
-    assert.equal(await read(governor, 'needsSupermajority', [r]), true)
-    assert.equal(await vote(r, [[carol, 1], [bob, 0]]), 3) // 62.5% for: a rule change needs two thirds
-    const f = await propose(grant(3n), 'Spend C')
+    const b = await propose(rule, 'April distributor B')
+    assert.equal(await vote(b, [[carol, 1], [bob, 2]]), 4) // abstain counts toward quorum, not against two thirds
+    const f = await propose(rule, 'April distributor C')
     assert.equal(await vote(f, [[bob, 1]]), 3) // 0.6M for: above 10% of stake, below the 0.8M floor
-  })
-
-  await scenario('treasury: spends draw on refilling credits (5% by majority over 30 days, 20% by two thirds over 90) and expire', async () => {
-    await initialClaims()
-    await c.impersonateAccount({ address: timelock.address }); await c.setBalance({ address: timelock.address, value: parseEther('1') })
-    const free = async () => (await read(token, 'balanceOf', [dao.address])) - (await read(dao, 'reserved'))
-    const far = launch + 400n * DAY, tl = timelock.address
-    let left = await free()
-    const cap = left * 500n / 10_000n
-    assert.ok(cap > 1000n * unit)
-    await denied(dao, 'spend', [carol, cap + left / 10_000n, far], tl, 'SpendCapExceeded') // just over 5%
-    await send(dao, 'spend', [carol, cap, far], tl) // exactly 5%
-    await denied(dao, 'spend', [carol, unit, far], tl, 'SpendCapExceeded') // no fresh period to jump into
-    await at(await now() + 15n * DAY) // half refilled: 2.5%
-    left = await free()
-    await denied(dao, 'spend', [carol, left * 251n / 10_000n, far], tl, 'SpendCapExceeded')
-    await send(dao, 'spend', [carol, left / 40n, far], tl)
-    // Audit 11: a spend queued long ago cannot run after its deadline.
-    await at(await now() + 30n * DAY)
-    await denied(dao, 'spend', [carol, unit, await now() - 1n], tl, 'Expired')
-    await send(dao, 'spend', [carol, unit, far], tl)
-    // Even a captured two-thirds vote takes at most 20% at once; the credit refills over 90 days.
-    left = await free()
-    await denied(dao, 'spendLarge', [carol, left / 2n, far], tl, 'SpendCapExceeded')
-    await send(dao, 'spendLarge', [carol, left / 5n, far], tl)
-    await denied(dao, 'spendLarge', [carol, unit, far], tl, 'SpendCapExceeded')
-    await at(await now() + 45n * DAY) // half refilled: 10%
-    left = await free()
-    await denied(dao, 'spendLarge', [carol, left / 9n, far], tl, 'SpendCapExceeded')
-    await send(dao, 'spendLarge', [carol, left / 10n, far], tl)
-    await denied(dao, 'spendLarge', [carol, unit, await now() - 1n], tl, 'Expired')
-    await at(await now() + 365n * DAY)
-    left = await free()
-    await denied(dao, 'spendLarge', [carol, left / 5n + left / 1000n, far + 400n * DAY], tl, 'SpendCapExceeded') // never above 20%
-    await send(dao, 'spendLarge', [carol, left / 5n, far + 400n * DAY], tl)
-    await denied(dao, 'spendLarge', [carol, 1n, far], admin, 'Unauthorized')
-    const large = [[dao.address], [0n], [encodeFunctionData({ abi: dao.abi, functionName: 'spendLarge', args: [carol, 1n, far + 400n * DAY] })]]
-    await send(governor, 'proposeAsNode', [keys[0].address, ...large, 'Move the treasury'], admin)
-    const id = await read(governor, 'hashProposal', [...large, keccak256(toHex('Move the treasury'))])
-    assert.equal(await read(governor, 'needsSupermajority', [id]), true)
-    assert.deepEqual(buildProposal({ description: 'x', actions: [{ spendLarge: { to: carol, amount: '1' } }] }, { dao: dao.address, token: token.address, deadline: far }).calldatas,
-      [encodeFunctionData({ abi: dao.abi, functionName: 'spendLarge', args: [carol, unit, far] })])
   })
 
   await scenario('voting power needs no activation: stake votes after 30 days, top-ups keep it, exits remove it at once', async () => {

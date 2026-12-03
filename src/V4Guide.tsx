@@ -75,7 +75,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
 
     <Part id="network" title="Validators">
       <p>Nodes bond at least 1,000,000 CAST and sign each day's report. A report needs signatures from more than two thirds of all bonded stake; offline stake still counts against it. A node's voting power is its bond, so more power always puts more tokens at risk.</p>
-      <p>New nodes wait 7 days before they count. A node that stays silent for more than two weeks can be removed, and its bond returns after 30 days. If over half of the bond agrees on a report but cannot reach two thirds, any node off that report for 3 days in a row is removed the same way, so blocking the network takes more bond than the majority. Signing two different reports for one day burns the bond.</p>
+      <p>New nodes wait 3 days before they count. A node that stays silent for more than two weeks can be removed, and its bond returns after 30 days. If over half of the bond agrees on a report but cannot reach two thirds, any node off that report for 3 days in a row is removed the same way, so blocking the network takes more bond than the majority. Signing two different reports for one day burns the bond.</p>
       <p>While one operator holds more than two thirds of the bond, that operator alone decides each day's report, within the caps. Anyone can check a certified day against Farcaster with <code>research/v4/node/check-day.mjs</code>.</p>
       <h4>Run a node</h4>
       <ol className="v4-steps">
@@ -83,7 +83,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
         <li>Clone the MineCast repository on the server and create a new signing key for the node. Never use a wallet you hold funds in: this key only signs reports and pays gas, so send it a little ETH on Base.</li>
         <li>Put <code>V4_CHAIN_ID</code>, <code>V4_RPC_URL</code>, <code>V4_DISTRIBUTOR_ADDRESS</code>, <code>NODE_SIGNING_KEY</code>, <code>NODE_JOURNAL_DIR</code> and <code>SNAPCHAIN_URL</code> in a file only you can read. Run <code>research/v4/node/open-worker.mjs</code> with it from cron: every 10 minutes, and every minute from 00:00 to 01:59 UTC.</li>
         <li>From the wallet that will operate the node, approve the node registry to take your bond on the TOKENCAST contract, then call <code>registerNode</code> with the signing key's address and the amount (1,000,000 TOKENCAST is 1000000 followed by 18 zeros), for example on the registry's Basescan page. To earn the ×5 node bonus, operate it from the wallet you mine with.</li>
-        <li>After 7 days the worker activates the key by itself. It counts from the next UTC day.</li>
+        <li>After 3 days the worker activates the key by itself. It counts from the next UTC day.</li>
       </ol>
       <ul>
         <li>More power: register another key with more bond and run a second worker with it.</li>
@@ -103,8 +103,8 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
     </Part>
 
     <Part id="treasury" title="Treasury">
-      <p>No one holds a key to the treasury. Stakers vote on every spend. A simple majority may spend up to 5% of the unreserved balance, a credit that refills over 30 days. Anything larger needs two thirds and draws on a credit of 20% that refills over 90 days, so no vote can empty the treasury at once. A spend not executed within two weeks of the earliest moment it could run expires.</p>
-      <p>Every passed proposal waits 14 days in a timelock before anyone can execute it. Proposing needs 1,000,000 CAST of voting power or an active node, and one live proposal per wallet.</p>
+      <p>No one holds a key to the treasury, and no vote can spend it. Tokens leave it only through the monthly vote: an airdrop to miners in odd months, a burn in even months.</p>
+      <p>Stakers still vote on protocol upgrades, such as moving mining to a new contract from a future month. Every upgrade needs two thirds of For and Against, then waits 14 days in a timelock before anyone can execute it. Proposing needs 1,000,000 CAST of voting power or an active node, and one live proposal per wallet.</p>
     </Part>
 
     <Part id="token" title="Token">

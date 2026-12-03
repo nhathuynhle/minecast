@@ -15,7 +15,6 @@ export type V4Action =
   | { kind: "vote"; month: bigint; yes: boolean }
   | { kind: "settleVote" | "claimAirdrop" | "releaseAirdrop"; month: bigint }
   | { kind: "finalizeMonth"; timestamp: bigint }
-  | { kind: "propose"; targets: Address[]; values: bigint[]; calldatas: Hex[]; description: string; nodeKey?: Address }
   | { kind: "castVote"; proposalId: bigint; support: 0 | 1 | 2 }
   | { kind: "queueProposal" | "executeProposal"; targets: Address[]; values: bigint[]; calldatas: Hex[]; descriptionHash: Hex }
 export type TxProgress = { status: "idle" | "checking" | "signature" | "pending" | "confirmed" | "error"; message: string; hash?: Hash }
@@ -54,11 +53,6 @@ export function actionCall(config: V4Config, action: V4Action): { address: Addre
     case "castVote": return { ...governorOf(config), functionName: "castVote", args: [action.proposalId, action.support], label: ["Vote against", "Vote for", "Abstain"][action.support] }
     case "queueProposal": case "executeProposal": return { ...governorOf(config), functionName: action.kind === "queueProposal" ? "queue" : "execute",
       args: [action.targets, action.values, action.calldatas, action.descriptionHash], label: action.kind === "queueProposal" ? "Queue proposal" : "Execute proposal" }
-    case "propose":
-      if (!action.description.trim() || !action.targets.length) throw Error("A proposal needs a description and an action.")
-      return action.nodeKey
-        ? { ...governorOf(config), functionName: "proposeAsNode", args: [action.nodeKey, action.targets, action.values, action.calldatas, action.description], label: "Submit proposal as node operator" }
-        : { ...governorOf(config), functionName: "propose", args: [action.targets, action.values, action.calldatas, action.description], label: "Submit proposal" }
   }
 }
 export function isRejection(error: unknown): boolean {
@@ -72,8 +66,6 @@ export function friendlyV4Error(error: unknown): string {
   if (/InvalidPhase|InvalidRound|InvalidVote|NothingToClaim|AlreadyClaimed/i.test(message)) return "The onchain state changed or this action is not available yet. Refresh and try again."
   if (/InvalidSession/.test(message)) return "This wallet already mined today, or the cast was used for an earlier day. Post a new cast for today."
   if (/Locked/i.test(message)) return "Your stake has not completed its 30-day lock."
-  if (/GovernorInsufficientProposerVotes|GovernorRestrictedProposer/.test(message)) return "Proposing needs 1,000,000 CAST of active voting power, or an active node you operate."
-  if (/ProposerHasLiveProposal/.test(message)) return "You already have a proposal that is pending or being voted on."
   if (/GovernorAlreadyCastVote/.test(message)) return "This wallet has already voted on that proposal."
   if (/GovernorUnexpectedProposalState|GovernorNonexistentProposal/.test(message)) return "The proposal is not in the right state for that action. Refresh and try again."
   if (/fetch|HTTP|timeout|timed out|429|503/i.test(message)) return "Network data is temporarily unavailable. Refresh to try again."

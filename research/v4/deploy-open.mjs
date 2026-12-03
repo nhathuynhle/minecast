@@ -4,7 +4,7 @@
 //   # or $env:DEPLOYER_PRIVATE_KEY = "0x..."  # plain key, testnet only; the deployer is also the dev wallet
 //   $env:NODE_SIGNING_ADDRESS = "0x..."        # address of the worker's NODE_SIGNING_KEY (a different key)
 //   node research/v4/deploy-open.mjs            # deploy (launch = next 00:00 UTC unless V4_LAUNCH_TIME is set)
-//   node research/v4/deploy-open.mjs activate   # 7 days later: activate the node
+//   node research/v4/deploy-open.mjs activate   # 3 days later: activate the node
 // shortcut: testnet only; mainnet needs independent verification between deploy and finalize.
 import fs from 'node:fs'
 import path from 'node:path'

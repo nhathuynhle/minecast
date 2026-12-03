@@ -375,7 +375,7 @@ export async function processDay({ client, account, distributor, dir, collect },
   return 'activated'
 }
 
-// A registered key activates itself as soon as its 7-day join delay ends (anyone may call activateNode),
+// A registered key activates itself as soon as its 3-day join delay ends (anyone may call activateNode),
 // so the operator never has to catch the moment by hand. It counts from the next day (day 0 if before launch).
 async function activateSelf({ client, account, distributor }, now) {
   const registry = await client.readContract({ address: distributor, abi, functionName: 'registry' })

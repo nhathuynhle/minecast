@@ -63,9 +63,9 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
   // The timelock's only proposer is the governor deployed three transactions later (as in the real deployment).
   const governorAt = getContractAddress({ from: admin, nonce: BigInt(await c.getTransactionCount({ address: admin }) + 3) })
   const timelock = await deploy('TimelockController', [GOVERNANCE_DELAY, [governorAt], [zeroAddress], zeroAddress])
-  const dao = await deploy('MineCastOpenDaoV4', [token.address, staking.address, timelock.address])
+  const dao = await deploy('MineCastOpenDaoV4', [token.address, staking.address])
   const mining = await deploy('MineCastOpenDistributorV4', [token.address, registry.address, staking.address, dao.address])
-  const governor = await deploy('MineCastGovernorV4', [staking.address, timelock.address, registry.address, dao.address, 10, 50])
+  const governor = await deploy('MineCastGovernorV4', [staking.address, timelock.address, registry.address, 10, 50])
   assert.equal(governor.address, governorAt)
   const config = { chainId: 84532, token: token.address, distributor: mining.address, registry: registry.address, staking: staking.address, dao: dao.address, governor: governor.address }
   await send(token, 'finalizeDistributor', [mining.address, timelock.address])
@@ -197,20 +197,17 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
     assert.equal((await network()).balance, n.balance + d.claimable)
     assert.equal((await readApp.readV4Dao(c, config, await network(), 203003n, miner)).collected, true)
   })
-  await t.test('stake governance: a node operator proposes a treasury spend, stakers vote, anyone queues and executes', async () => {
+  await t.test('stake governance: a node operator proposes an upgrade, stakers vote, anyone queues and executes', async () => {
     let g = await readApp.readV4Governance(c, config, await network(), admin)
-    assert.equal(g.proposals.length, 0); assert.equal(g.nodeKey, key.address); assert.ok(g.treasury.capRemaining > 0n)
-    await assert.rejects(readApp.readV4Governance(c, { ...config, dao: staking.address }, await network(), admin))
-    const grant = parseEther('1000'), description = 'Fund a community dashboard\nPaid in one transfer, reported in the channel.'
-    const calldatas = [encodeFunctionData({ abi: appABI.daoAbi, functionName: 'spend', args: [other, grant, launch + 400n * DAY] })]
-    selected = admin
-    await action({ kind: 'propose', targets: [dao.address], values: [0n], calldatas, description }, 'error', admin) // 400k-stake rule, no node path
-    await action({ kind: 'propose', targets: [dao.address], values: [0n], calldatas, description, nodeKey: key.address }, 'confirmed', admin)
-    selected = miner
+    assert.equal(g.proposals.length, 0); assert.equal(g.nodeKey, key.address); assert.deepEqual(Object.keys(g.treasury), ['balance', 'reserved'])
+    await assert.rejects(readApp.readV4Governance(c, { ...config, registry: staking.address }, await network(), admin))
+    const description = 'Shorter voting delay\nVoting opens 5 seconds after a proposal.'
+    const calldatas = [encodeFunctionData({ abi: appABI.governorAbi, functionName: 'setVotingDelay', args: [5] })]
+    await send(governor, 'proposeAsNode', [key.address, [governor.address], [0n], calldatas, description]) // the app no longer proposes
     g = await readApp.readV4Governance(c, config, await network(), miner)
     let [p] = g.proposals
-    assert.equal(p.state, 'Pending'); assert.equal(p.description, description); assert.equal(p.supermajority, false)
-    assert.deepEqual(p.actions, [{ kind: 'spend', to: other, amount: grant }])
+    assert.equal(p.state, 'Pending'); assert.equal(p.description, description)
+    assert.deepEqual(p.actions, [{ target: governor.address, label: 'setVotingDelay' }])
     await at((await c.getBlock()).timestamp + 11n) // test Governor: 10 s delay, 50 s voting (timestamp clock)
     p = (await readApp.readV4Governance(c, config, await network(), miner)).proposals[0]
     assert.equal(p.state, 'Active'); assert.equal(p.power, amount)
@@ -227,13 +224,9 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
     assert.equal(p.state, 'Queued')
     await action({ kind: 'executeProposal', ...calls }, 'error') // still in the 14-day timelock
     await at(p.eta)
-    const before = await c.readContract({ ...token, functionName: 'balanceOf', args: [other] })
     await action({ kind: 'executeProposal', ...calls })
-    assert.equal(await c.readContract({ ...token, functionName: 'balanceOf', args: [other] }), before + grant)
-    const capBefore = g.treasury.capRemaining
     g = await readApp.readV4Governance(c, config, await network(), miner)
-    assert.equal(g.proposals[0].state, 'Executed')
-    assert.ok(g.treasury.capRemaining < capBefore) // the spend used part of the refilling 5% credit
+    assert.equal(g.proposals[0].state, 'Executed'); assert.equal(g.votingDelay, 5n)
     await action({ kind: 'withdraw', amount })
     assert.equal((await network()).totalStaked, 0n)
   })

@@ -128,11 +128,11 @@ export async function readV4Dao(client: PublicClient, config: V4Config, network:
 export type V4Dao = Awaited<ReturnType<typeof readV4Dao>>
 
 export const PROPOSAL_STATES = ["Pending", "Active", "Canceled", "Defeated", "Succeeded", "Queued", "Expired", "Executed"] as const
-export type V4ProposalAction = { kind: "spend" | "spendLarge"; to: Address; amount: bigint } | { kind: "call"; target: Address; label: string }
+export type V4ProposalAction = { target: Address; label: string }
 export type V4Proposal = {
   id: bigint; proposer: Address; state: typeof PROPOSAL_STATES[number]; description: string; actions: V4ProposalAction[]
   targets: Address[]; values: bigint[]; calldatas: Hex[]; descriptionHash: Hex
-  forVotes: bigint; againstVotes: bigint; abstainVotes: bigint; quorum: bigint; supermajority: boolean
+  forVotes: bigint; againstVotes: bigint; abstainVotes: bigint; quorum: bigint
   snapshot: bigint; deadline: bigint; eta: bigint; voted: boolean; power: bigint
 }
 const timelockAbi = parseAbi(["function getMinDelay() view returns (uint256)"])
@@ -144,46 +144,34 @@ function decodeAction(config: V4Config, target: Address, data: Hex): V4ProposalA
   const abi = known.find(([address]) => address?.toLowerCase() === target.toLowerCase())?.[1]
   try {
     if (abi) {
-      const call = decodeFunctionData({ abi: abi as any, data })
-      if ((call.functionName === "spend" || call.functionName === "spendLarge") && abi === daoAbi) return { kind: call.functionName, to: call.args![0] as Address, amount: call.args![1] as bigint }
-      return { kind: "call", target, label: call.functionName }
+      return { target, label: decodeFunctionData({ abi: abi as any, data }).functionName }
     }
   } catch { /* unknown selector: shown raw */ }
-  return { kind: "call", target, label: data.slice(0, 10) }
+  return { target, label: data.slice(0, 10) }
 }
 
-/** Stake governance and treasury state for the miniapp: the latest proposals, voting power and the spend cap. */
+/** Stake governance and treasury state for the miniapp: the latest proposals and voting power. The treasury has no spend path. */
 export async function readV4Governance(client: PublicClient, config: V4Config, network: V4Network, account?: Address, limit = 10) {
   const governor = config.governor
   if (!governor) return null
   const blockNumber = network.blockNumber, gov = { address: governor, abi: governorAbi, blockNumber } as const
-  const [dao, staking, registry, timelock, daoGovernance] = await Promise.all([
-    client.readContract({ ...gov, functionName: "dao" }), client.readContract({ ...gov, functionName: "token" }),
-    client.readContract({ ...gov, functionName: "registry" }), client.readContract({ ...gov, functionName: "timelock" }),
-    client.readContract({ address: config.dao, abi: daoAbi, functionName: "governance", blockNumber }),
+  const [staking, registry, timelock, tokenGovernance] = await Promise.all([
+    client.readContract({ ...gov, functionName: "token" }), client.readContract({ ...gov, functionName: "registry" }),
+    client.readContract({ ...gov, functionName: "timelock" }),
+    client.readContract({ address: config.token, abi: tokenAbi, functionName: "governance", blockNumber }),
   ])
-  if ([dao, staking, registry, timelock].some((v, i) => v.toLowerCase() !== [config.dao, config.staking, config.registry, daoGovernance][i].toLowerCase()))
+  if ([staking, registry, timelock].some((v, i) => v.toLowerCase() !== [config.staking, config.registry, tokenGovernance][i].toLowerCase()))
     throw Error("Governor links do not match this V4 deployment. Governance actions are disabled.")
-  const [threshold, votingDelay, votingPeriod, timelockDelay, count, clock, spendCredit, spendAt, largeCredit, largeAt, keys] = await Promise.all([
+  const [threshold, votingDelay, votingPeriod, timelockDelay, count, clock, keys] = await Promise.all([
     client.readContract({ ...gov, functionName: "proposalThreshold" }), client.readContract({ ...gov, functionName: "votingDelay" }),
     client.readContract({ ...gov, functionName: "votingPeriod" }), client.readContract({ address: timelock, abi: timelockAbi, functionName: "getMinDelay", blockNumber }),
     client.readContract({ ...gov, functionName: "proposalCount" }), client.readContract({ ...gov, functionName: "clock" }),
-    client.readContract({ address: config.dao, abi: daoAbi, functionName: "spendCredit", blockNumber }),
-    client.readContract({ address: config.dao, abi: daoAbi, functionName: "spendAt", blockNumber }),
-    client.readContract({ address: config.dao, abi: daoAbi, functionName: "largeSpendCredit", blockNumber }),
-    client.readContract({ address: config.dao, abi: daoAbi, functionName: "largeSpendAt", blockNumber }),
     account ? client.readContract({ address: config.registry, abi: registryAbi, functionName: "keysOf", args: [account], blockNumber }) : [],
   ])
   const votes = account && clock > 0n ? await client.readContract({ ...gov, functionName: "getVotes", args: [account, BigInt(clock) - 1n] }) : 0n
   // An active node's operator may propose without the stake threshold (proposeAsNode with that key).
   const weights = await Promise.all(keys.map(key => client.readContract({ address: config.registry, abi: registryAbi, functionName: "weightAt", args: [key, network.day], blockNumber })))
   const nodeKey = keys.find((_, i) => weights[i] > 0n)
-  const unreserved = network.treasuryBalance - network.reserved
-  // Both DAO spends draw on credit (basis points of the unreserved treasury) that refills linearly up to its cap.
-  const available = (credit: bigint, at: bigint, capBps: bigint, refill: bigint) => {
-    const bps = credit + (network.timestamp - at) * capBps / refill
-    return unreserved * (bps > capBps ? capBps : bps) / 10_000n
-  }
   const indexes = Array.from({ length: Math.min(limit, Number(count)) }, (_, i) => count - 1n - BigInt(i))
   const proposals = await Promise.all(indexes.map(async index => {
     const [id, createdBlock] = await client.readContract({ ...gov, functionName: "proposalAt", args: [index] })
@@ -196,9 +184,8 @@ export async function readV4Governance(client: PublicClient, config: V4Config, n
       created.set(key, { proposer: a.proposer, targets: [...a.targets], values: [...a.values], calldatas: [...a.calldatas], description: a.description })
     }
     const c = created.get(key)!
-    const [state, tally, supermajority, snapshot, deadline, eta, voted] = await Promise.all([
+    const [state, tally, snapshot, deadline, eta, voted] = await Promise.all([
       client.readContract({ ...gov, functionName: "state", args: [id] }), client.readContract({ ...gov, functionName: "proposalVotes", args: [id] }),
-      client.readContract({ ...gov, functionName: "needsSupermajority", args: [id] }),
       client.readContract({ ...gov, functionName: "proposalSnapshot", args: [id] }), client.readContract({ ...gov, functionName: "proposalDeadline", args: [id] }),
       client.readContract({ ...gov, functionName: "proposalEta", args: [id] }),
       account ? client.readContract({ ...gov, functionName: "hasVoted", args: [id, account] }) : false,
@@ -212,10 +199,9 @@ export async function readV4Governance(client: PublicClient, config: V4Config, n
     return { id, proposer: c.proposer, state: PROPOSAL_STATES[state], description: c.description,
       actions: c.targets.map((target, i) => decodeAction(config, target, c.calldatas[i])),
       targets: c.targets, values: c.values, calldatas: c.calldatas, descriptionHash: keccak256(toHex(c.description)),
-      againstVotes: tally[0], forVotes: tally[1], abstainVotes: tally[2], quorum, supermajority, snapshot, deadline, eta, voted, power } satisfies V4Proposal
+      againstVotes: tally[0], forVotes: tally[1], abstainVotes: tally[2], quorum, snapshot, deadline, eta, voted, power } satisfies V4Proposal
   }))
   return { governor, clock: BigInt(clock), threshold, votes, nodeKey, votingDelay, votingPeriod, timelockDelay, proposals,
-    treasury: { balance: network.treasuryBalance, reserved: network.reserved, unreserved,
-      capRemaining: available(spendCredit, spendAt, 500n, 30n * DAY), largeRemaining: available(largeCredit, largeAt, 2000n, 90n * DAY) } }
+    treasury: { balance: network.treasuryBalance, reserved: network.reserved } }
 }
 export type V4Governance = NonNullable<Awaited<ReturnType<typeof readV4Governance>>>

@@ -14,7 +14,7 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
     using Checkpoints for Checkpoints.Trace208;
     uint256 public constant MIN_NODE_BOND = 1_000_000 ether;
     uint256 public constant MIN_TOTAL_BOND = 1_000_000 ether;
-    uint256 public constant JOIN_DELAY = 7 days;
+    uint256 public constant JOIN_DELAY = 3 days;
     uint256 public constant EXIT_DELAY = 30 days;
     /// @notice Report days a key may miss before anyone can remove it from future quorums.
     uint256 public constant INACTIVITY_DAYS = 14;

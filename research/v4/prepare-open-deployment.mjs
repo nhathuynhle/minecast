@@ -14,9 +14,9 @@ export function prepareDeployment(config, contracts, currentTime = Math.floor(Da
   const deployer = getAddress(config.deployer), devWallet = getAddress(config.devWallet)
   if (deployer === zeroAddress || devWallet === zeroAddress) throw Error('Set explicit nonzero deployer and devWallet')
   if (!Number.isSafeInteger(config.pendingNonce) || config.pendingNonce < 0) throw Error('Set pendingNonce from the intended chain immediately before deployment')
-  // A Base Sepolia rehearsal may launch sooner; days before the first node activates (7-day join delay) then get no report or rewards.
-  const lead = config.chainId === 84532 ? 0 : 8 * 86400
-  if (!Number.isSafeInteger(config.launchTime) || config.launchTime <= currentTime + lead) throw Error('Leave at least 8 days to register and activate the first validator before launch')
+  // A Base Sepolia rehearsal may launch sooner; days before the first node activates (3-day join delay) then get no report or rewards.
+  const lead = config.chainId === 84532 ? 0 : 4 * 86400 // 3-day join delay plus one day of slack
+  if (!Number.isSafeInteger(config.launchTime) || config.launchTime <= currentTime + lead) throw Error('Leave at least 4 days to register and activate the first validator before launch')
   if (config.launchTime % 86400 !== 0) throw Error('launchTime must be 00:00 UTC so distributor changes align with UTC months')
   const addresses = Object.fromEntries(DEPLOY_NAMES.map((name, i) => [name, getContractAddress({ from: deployer, nonce: BigInt(config.pendingNonce + i) })]))
   const token = addresses.TokenCastOpenV4, staking = addresses.MineCastOpenStakingV4, timelock = addresses.TimelockController
@@ -25,10 +25,10 @@ export function prepareDeployment(config, contracts, currentTime = Math.floor(Da
     MineCastOpenStakingV4: [token],
     // Only the governor proposes, anyone executes after the delay, and no admin exists besides the timelock itself.
     TimelockController: [GOVERNANCE_DELAY, [addresses.MineCastGovernorV4], [zeroAddress], zeroAddress],
-    MineCastOpenDaoV4: [token, staking, timelock],
+    MineCastOpenDaoV4: [token, staking],
     MineCastNodeRegistryV4: [token],
     MineCastOpenDistributorV4: [token, addresses.MineCastNodeRegistryV4, staking, addresses.MineCastOpenDaoV4],
-    MineCastGovernorV4: [staking, timelock, addresses.MineCastNodeRegistryV4, addresses.MineCastOpenDaoV4, VOTING_DELAY, VOTING_PERIOD],
+    MineCastGovernorV4: [staking, timelock, addresses.MineCastNodeRegistryV4, VOTING_DELAY, VOTING_PERIOD],
   }
   const transactions = DEPLOY_NAMES.map((name, i) => ({ action: 'Deploy ' + name, chainId: config.chainId,
     from: deployer, nonce: config.pendingNonce + i, value: '0', expectedAddress: addresses[name], constructorArgs: args[name],
@@ -44,7 +44,7 @@ export function prepareDeployment(config, contracts, currentTime = Math.floor(Da
       'Verify chain ID, pending nonce and block time against your RPC before signing.',
       'Estimate gas after each dependency deployment; do not blindly send this file.',
       'Review code and bindings before finalization; token() alone is not a safety proof. Afterwards only the 14-day governance timelock can change future-month distributors or spend the treasury.',
-      'Dev then approves and registers at least 1M CAST to a separate validator signing key; wait 7 days and activate before launch.',
+      'Dev then approves and registers at least 1M CAST to a separate validator signing key; wait 3 days and activate before launch.',
       'No DEX liquidity, node process, UI migration or mainnet approval is created by this plan.'] }
 }
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

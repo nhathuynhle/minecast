@@ -11,22 +11,19 @@ import {TimelockController} from "@openzeppelin/contracts/governance/TimelockCon
 import {IVotes} from "@openzeppelin/contracts/governance/utils/IVotes.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MineCastNodeRegistryV4} from "./MineCastNodeRegistryV4.sol";
-import {MineCastOpenDaoV4} from "./MineCastOpenDaoV4.sol";
 
 /// @notice Stake governance for protocol evolution. Votes = stake held 30 days in MineCastOpenStakingV4 (timestamp clock).
 /// @dev Proposers: anyone with >= proposalThreshold mature stake, or the operator of a currently active node.
-///      Everything passes through a TimelockController (14 days at deployment) that owns treasury spending
-///      and future-month distributor scheduling. Delay, period, threshold and quorum are themselves governable.
-///      Guards: quorum = max(10% of voting power, min(1% of released supply, half of voting power)); any proposal
-///      that is not purely a treasury spend needs two thirds of For+Against; one live proposal per proposer.
+///      Everything passes through a TimelockController (14 days at deployment) that owns future-month
+///      distributor scheduling. It cannot spend the DAO treasury: that contract has no spending function. Delay, period, threshold and quorum are themselves governable.
+///      Guards: quorum = max(10% of voting power, min(1% of released supply, half of voting power)); every proposal
+///      needs two thirds of For+Against; one live proposal per proposer.
 contract MineCastGovernorV4 is Governor, GovernorSettings, GovernorCountingSimple, GovernorVotes,
     GovernorVotesQuorumFraction, GovernorTimelockControl
 {
     MineCastNodeRegistryV4 public immutable registry;
-    address public immutable dao;
     uint256 public constant QUORUM_FLOOR_BPS = 100; // 1% of released supply, fixed when the proposal is made
     mapping(uint256 proposalId => uint256) public quorumFloor;
-    mapping(uint256 proposalId => bool) public needsSupermajority;
     mapping(address proposer => uint256) public latestProposalId;
     struct ProposalRef { uint256 id; uint64 createdBlock; }
     ProposalRef[] private _proposals;
@@ -35,7 +32,7 @@ contract MineCastGovernorV4 is Governor, GovernorSettings, GovernorCountingSimpl
 
     /// @dev Voting runs on the stake contract's timestamp clock, so delay and period are in seconds
     ///      (86,400 = 1 day, 604,800 = 7 days). Governance can retune them later.
-    constructor(IVotes staking_, TimelockController timelock_, MineCastNodeRegistryV4 registry_, address dao_,
+    constructor(IVotes staking_, TimelockController timelock_, MineCastNodeRegistryV4 registry_,
         uint48 votingDelay_, uint32 votingPeriod_)
         Governor("MineCast Governor")
         GovernorSettings(votingDelay_, votingPeriod_, 1_000_000 ether)
@@ -44,7 +41,6 @@ contract MineCastGovernorV4 is Governor, GovernorSettings, GovernorCountingSimpl
         GovernorTimelockControl(timelock_)
     {
         registry = registry_;
-        dao = dao_;
     }
 
     /// @notice For+Abstain votes this proposal needs. The floor stops a small staked minority from deciding alone;
@@ -66,13 +62,6 @@ contract MineCastGovernorV4 is Governor, GovernorSettings, GovernorCountingSimpl
         latestProposalId[proposer] = proposalId;
         _proposals.push(ProposalRef(proposalId, uint64(block.number)));
         quorumFloor[proposalId] = registry.token().releasedSupply() * QUORUM_FLOOR_BPS / 10_000;
-        for (uint256 i; i < targets.length; ++i) {
-            // Only a plain DAO spend counts as ordinary business; rule changes and governance edits need 2/3.
-            if (targets[i] != dao || values[i] != 0 || calldatas[i].length < 4 || bytes4(calldatas[i]) != MineCastOpenDaoV4.spend.selector) {
-                needsSupermajority[proposalId] = true;
-                break;
-            }
-        }
     }
 
     /// @notice Proposals in creation order, so apps can list them without scanning logs. The full
@@ -90,7 +79,8 @@ contract MineCastGovernorV4 is Governor, GovernorSettings, GovernorCountingSimpl
 
     function _voteSucceeded(uint256 proposalId) internal view override(Governor, GovernorCountingSimple) returns (bool) {
         (uint256 againstVotes, uint256 forVotes,) = proposalVotes(proposalId);
-        return forVotes > againstVotes && (!needsSupermajority[proposalId] || forVotes * 3 >= (forVotes + againstVotes) * 2);
+        // Every proposal changes the protocol (the treasury cannot be spent), so all need two thirds.
+        return forVotes > againstVotes && forVotes * 3 >= (forVotes + againstVotes) * 2;
     }
 
     /// @notice The operator of an active node may propose without the stake threshold.

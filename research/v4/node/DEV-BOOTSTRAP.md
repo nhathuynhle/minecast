@@ -25,7 +25,7 @@ Constructor token nhận ví dev rõ ràng; không tự dùng lại ví deploy, 
 
 Founder phải nạp escrow và chờ activation như mọi operator. Trọng số ký dựa trên token thực cọc tại snapshot; không có khóa founder riêng để vượt quorum. Cọc node và stake DAO là hai escrow riêng; không tính cùng token hai lần. Token mua/đào/nhận chuyển khoản đều có thể dùng cọc nếu đúng điều kiện.
 
-`MIN_TOTAL_BOND` toàn mạng đã chốt **1 triệu TOKENCAST**, bằng tối thiểu mỗi validator. Một validator cọc đủ có thể khởi động. Registry khóa gia nhập 7 ngày, activation có hiệu lực ở ranh giới ngày kế tiếp (ngày 0 nếu trước launch), rút sau 30 ngày từ ranh giới exit. Chuẩn bị trước `launchTime`; thiếu quorum thì không chốt ngày, không tự lùi lịch hoặc bù pool.
+`MIN_TOTAL_BOND` toàn mạng đã chốt **1 triệu TOKENCAST**, bằng tối thiểu mỗi validator. Một validator cọc đủ có thể khởi động. Registry khóa gia nhập 3 ngày (7 ngày ở các bản testnet trước 2/12/2026), activation có hiệu lực ở ranh giới ngày kế tiếp (ngày 0 nếu trước launch), rút sau 30 ngày từ ranh giới exit. Chuẩn bị trước `launchTime`; thiếu quorum thì không chốt ngày, không tự lùi lịch hoặc bù pool.
 
 **Chỉ một operator active là 100% trọng số active**, kể cả chia thành nhiều địa chỉ. Premine giúp khởi động, không tự tạo tính phi tập trung hay chi phí tấn công bằng USD. Công thức thưởng được kiểm tra onchain; hơn 2/3 chữ ký không chứng minh follower đúng, người dùng đã chấp nhận giả định tin cậy này. Không hứa tắt node đầu tiên mà mạng tiếp tục nếu các node khác chưa đủ trọng số.
 
