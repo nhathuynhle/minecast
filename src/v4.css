@@ -40,6 +40,7 @@
 .v4-message a, .v4-card a { display: inline-flex; align-items: center; gap: .4rem; color: #c9aafa; font-size: .8rem; min-height: 44px; }
 .v4-error { color: #ffa7b4; }
 .v4-success { color: #b7d9c8; text-align: center; }
+.v4-max { background: none; border: 0; color: #c9aafa; font: inherit; font-weight: 600; margin-left: .6rem; padding: .6rem .2rem; cursor: pointer; }
 .v4-addresses { display: grid; gap: .4rem; }
 .v4-addresses a { display: flex; gap: .6rem; border-bottom: 1px solid #353044; }
 .v4-addresses code { margin-left: auto; }
