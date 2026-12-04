@@ -99,6 +99,12 @@ test('live aggregates are public, correctly scoped, short-cached and never fetch
   assert.deepEqual(JSON.parse(calls[0].init.body),{p_chain_id:84532,p_distributor:distributor,p_day:7})
   assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=stats&day=-1'))).status,400)
 })
+test('a refused server key is reported as a server problem and keeps the cast',async()=>{
+  const log=console.error;console.error=()=>{}
+  globalThis.fetch=async url=>new URL(url).hostname==='api.neynar.com'?Response.json({message:'Unauthorized'},{status:401}):Response.json([])
+  try{const r=await handler(req());assert.equal(r.status,503);assert.match((await r.json()).error,/unavailable on the server/)}
+  finally{console.error=log;globalThis.fetch=async()=>Response.json({cast})}
+})
 test('missing Neynar follower count is unknown rather than a fabricated x1',async()=>{
   delete cast.author.follower_count
   assert.equal((await handler(req({followers:100000,nodeWork:true}))).status,201)

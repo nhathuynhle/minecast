@@ -53,6 +53,10 @@ export async function lookupMiningCast(value: unknown, key: string): Promise<Min
         }
         return cast;
       }
+    } else if (response.status === 401 || response.status === 402 || response.status === 403) {
+      // Neynar refused the server's key or plan, not the cast: keep the cast and say whose problem it is.
+      console.error(`Neynar cast lookup refused: HTTP ${response.status}`);
+      throw new CastLookupError("Cast verification is unavailable on the server right now. Your cast is fine: retry it later, do not post again.", 503);
     } else if (response.status !== 404 && response.status < 500 && response.status !== 429) {
       throw new CastLookupError("Could not verify this cast. Check its link and try again.", 400);
     }
