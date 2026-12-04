@@ -1,5 +1,6 @@
-import { createPublicClient, fallback, http, type Chain } from "viem"
+import { createPublicClient, fallback, getAddress, http, type Chain } from "viem"
 import { base, baseSepolia } from "viem/chains"
+import { distributorAbi } from "../../src/lib/v4/abi"
 import { parseV4Config, type V4Config } from "../../src/lib/v4/config"
 import { readV4Network } from "../../src/lib/v4/read"
 import { type V4Session } from "../../src/lib/v4/state"
@@ -36,5 +37,13 @@ export async function gateV4(config: V4Config, sessions: V4Session[]) {
     // Earlier rewards stay claimable for 7 days after activation; they never block the next day's session.
   }
   return { eligible: true, reason: noValidator ? "Testnet trial: no validator is active yet, so today's session is recorded but earns nothing." : "Ready to cast.", network }
+}
+// The distributor decides who invited whom and whether it counted; stored inviters only index the lookup.
+export async function inviteStatusV4(config: V4Config, rows: { fid: number; wallet_address: string }[]) {
+  const client = serverV4Client(config), distributor = { address: config.distributor, abi: distributorAbi } as const
+  return Promise.all(rows.map(async r => ({
+    inviter: String(await client.readContract({ ...distributor, functionName: "inviterOf", args: [getAddress(r.wallet_address)] })),
+    counted: Boolean(await client.readContract({ ...distributor, functionName: "inviteCounted", args: [BigInt(r.fid)] })),
+  })))
 }
 export function identityV4(config: V4Config) { return { protocol: "open-v4-quorum-1", chainId: config.chainId, distributor: config.distributor } }

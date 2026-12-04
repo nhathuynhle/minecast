@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { formatUnits, getAddress, isAddress, parseUnits, zeroAddress, type Address } from "viem"
+import { getAddress, isAddress, parseUnits, zeroAddress, type Address } from "viem"
 import { base, baseSepolia } from "viem/chains"
 import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, ArrowDownToLine, Send, BookOpen, Info } from "lucide-react"
 import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
@@ -67,6 +67,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [epochInput, setEpochInput] = useState("")
   const [monthInput, setMonthInput] = useState("")
   const [stakeAmount, setStakeAmount] = useState("")
+  const [invitees, setInvitees] = useState<{ fid: number; username: string | null; wallet: string; counted: boolean }[]>([])
   const [castLink, setCastLink] = useState("")
   // ?ref=<wallet> from an invite cast; kept until the first session records it onchain.
   const [invitedBy] = useState<Address | null>(() => {
@@ -105,6 +106,15 @@ function ConnectedV4({ config }: { config: V4Config }) {
     return () => { sequence.current++ }
   }, [account, pendingKey, scope])
   useEffect(() => { setCastLink(load<string>(castKey) ?? "") }, [castKey])
+  // Public list of the people this wallet invited; reloads when its counted total changes.
+  useEffect(() => {
+    setInvitees([])
+    if (!account) return
+    let live = true
+    fetch(`/api/v4/mining?action=invites&inviter=${account}`).then(r => r.ok ? r.json() : null)
+      .then(b => { if (live && Array.isArray(b?.invitees)) setInvitees(b.invitees) }).catch(() => {})
+    return () => { live = false }
+  }, [account, network?.invites])
   useEffect(() => {
     const p = provider as EthereumProvider & { on?: (event: string, fn: (...args: any[]) => void) => void; removeListener?: (event: string, fn: (...args: any[]) => void) => void } | null
     const changed = (accounts: string[]) => { sequence.current++; setAccount(accounts[0] && isAddress(accounts[0]) ? getAddress(accounts[0]) : undefined) }
@@ -227,9 +237,11 @@ function ConnectedV4({ config }: { config: V4Config }) {
       }
       setCastLink(identifier); save(castKey, identifier)
       let castHash = /^0x[0-9a-f]{40}$/i.test(identifier) ? identifier.toLowerCase() : "", day = ""
+      // An invite link is recorded once, at the invitee's own session; the contract ignores it after that.
+      const inviter = invitedBy && network?.inviter === zeroAddress && invitedBy.toLowerCase() !== account.toLowerCase() ? invitedBy : undefined
       try { // Resolves cast links and refuses copied casts; with a cast hash the session can start without it.
         const response = await farcasterFetch("/api/v4/mining", { method: "POST", signal: AbortSignal.timeout(25000), headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chainId: config.chainId, distributor: config.distributor, walletAddress: account,
+          body: JSON.stringify({ chainId: config.chainId, distributor: config.distributor, walletAddress: account, inviter,
             ...(castHash ? { castHash } : { castUrl: identifier }) }) })
         const body = await response.json()
         if (response.status === 409) { save(castKey, null); setCastLink("") } // this cast can never open a session: let the miner post a new one
@@ -241,8 +253,6 @@ function ConnectedV4({ config }: { config: V4Config }) {
       // Nodes verify and reward only the onchain session; Base sets its start time.
       // Rewards from earlier days ride along in the same transaction, so a daily miner pays gas once a day.
       const claimDays = network ? await claimableDays(client, config, network, account, true).catch(() => []) : []
-      // An invite link is recorded once, at the invitee's own session; the contract ignores it after that.
-      const inviter = invitedBy && network?.inviter === zeroAddress && invitedBy.toLowerCase() !== account.toLowerCase() ? invitedBy : undefined
       // shortcut: assumes the wallet pays its own gas (the Farcaster wallet does); drop this if a paymaster is added.
       if (await client.getBalance({ address: account }) === 0n) throw Error(`Your wallet has no ETH on ${chain.name} to pay the fee. Add a little, then tap Start session onchain.`)
       if (!await executeV4Action(client, config, account, { kind: "startMining", fid: BigInt(identity.fid), castHash: castHash as `0x${string}`, claimDays, inviter }, updateTransaction, remember)) return
@@ -301,6 +311,8 @@ function ConnectedV4({ config }: { config: V4Config }) {
             <Button disabled={locked || !identity || !castLink.trim() || network.moved} secondary onClick={() => void postCast(true)}>Verify this cast</Button></details></>}
         </Card>
         <Card title="Invite friends" help={() => setGuide("invites")}><dl className="v4-stats"><Stat label="Counted invites">{network.invites} of 10</Stat><Stat label="Invite boost">×{(1 + network.invites * 0.1).toFixed(1)}</Stat></dl>
+          {invitees.length > 0 && <ul className="v4-invitees">{invitees.map(i => <li key={i.wallet}><span>{i.username ? `@${i.username}` : `FID ${i.fid}`}</span>
+            <span className="v4-muted">{i.counted ? "Counted" : "Not counted yet"}</span></li>)}</ul>}
           {network.inviter !== zeroAddress && <p className="v4-muted">Invited by {short(network.inviter)}</p>}
           <Button secondary disabled={!account} onClick={() => void shareInvite()}><Send size={17} />{inviteNote || "Share invite link"}</Button>
         </Card>
@@ -323,7 +335,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
       {tab === "dao" && <>
         <Card title="Stake" help={() => setGuide("staking")}><dl className="v4-stats"><Stat label="Total staked">{tokens(network.totalStaked)}</Stat><Stat label="Your stake">{tokens(stake?.balance ?? 0n)}</Stat><Stat label="Your voting power">{tokens(stake?.votingPower ?? 0n)}</Stat><Stat label="Staking reward pool">{tokens(network.rewardLiability)}</Stat></dl>
           <label>Amount (CAST)<input inputMode="decimal" placeholder="0.00" value={stakeAmount} onChange={e => setStakeAmount(e.target.value)} /></label>
-          {account && <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST{network.balance > 0n && <button type="button" className="v4-max" onClick={() => setStakeAmount(formatUnits(network.balance, 18))}>Use all</button>}</p>}
+          {account && <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST{network.balance > 0n && <button type="button" className="v4-max" disabled={locked} onClick={() => void transact({ kind: "stake", amount: network.balance })}>Stake all</button>}</p>}
           <div className="v4-actions"><Button disabled={locked || !stakeAmount} onClick={() => void amountAction("stake")}>Stake</Button><Button disabled={locked || !stakeAmount || !stake || timestamp < stake.lockedUntil} secondary onClick={() => void amountAction("withdraw")}>Withdraw</Button></div>
           <p className="v4-muted">Each top-up locks your whole stake for 30 days. Staked tokens vote once they are 30 days old.</p>
           {stake && stake.balance > 0n && <p className="v4-muted">{timestamp < stake.lockedUntil ? `Locked until ${date(stake.lockedUntil)}` : "Your stake is unlocked."}</p>}

@@ -4,7 +4,7 @@ import { loadModule } from './v4-test-loader.mjs'
 
 const backendMock = 'export const json = (x,s=200) => Response.json(x,{status:s});' +
   ['requireFarcasterUser','requireWallet','supabase'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Backend.'+k+'(...a);').join('')
-const v4Mock = ['serverV4Config','gateV4','scopeV4','sessionsV4','identityV4'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Intake.'+k+'(...a);').join('') +
+const v4Mock = ['serverV4Config','gateV4','scopeV4','sessionsV4','identityV4','inviteStatusV4'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Intake.'+k+'(...a);').join('') +
   'export const sessionColumns="id,fid,wallet_address,cast_hash,day,started_at,ends_at";'
 const { default: handler } = await loadModule('api/v4/mining.ts', { '../_lib/backend': backendMock, '../_lib/v4': v4Mock })
 const realFetch = globalThis.fetch, oldKey = process.env.NEYNAR_API_KEY
@@ -104,6 +104,26 @@ test('a refused server key is reported as a server problem and keeps the cast',a
   globalThis.fetch=async url=>new URL(url).hostname==='api.neynar.com'?Response.json({message:'Unauthorized'},{status:401}):Response.json([])
   try{const r=await handler(req());assert.equal(r.status,503);assert.match((await r.json()).error,/unavailable on the server/)}
   finally{console.error=log;globalThis.fetch=async()=>Response.json({cast})}
+})
+test('a session stores the invite link it was opened with, never the miner itself',async()=>{
+  const inviter='0x'+'a'.repeat(40)
+  assert.equal((await handler(req({inviter}))).status,201)
+  const patch=calls.find(c=>c.init.method==='PATCH');assert.equal(patch.path,'v4_mining_sessions?id=eq.id1')
+  assert.deepEqual(JSON.parse(patch.init.body),{inviter_wallet:inviter})
+  calls=[];rows=[];cast.hash='0x'+'6'.repeat(40);cast.text='self invite'
+  assert.equal((await handler(req({castHash:cast.hash,inviter:wallet}))).status,201)
+  assert.equal(calls.some(c=>c.init.method==='PATCH'),false)
+})
+test('the invite list shows only wallets the distributor agrees on, with names and counted state',async()=>{
+  const inviter='0x'+'a'.repeat(40), other='0x'+'b'.repeat(40)
+  rows=[{fid:7,wallet_address:'0x'+'7'.repeat(40)},{fid:7,wallet_address:'0x'+'7'.repeat(40)},{fid:8,wallet_address:'0x'+'8'.repeat(40)}]
+  globalThis.v4Intake.inviteStatusV4=async(_,list)=>list.map(r=>r.fid===7?{inviter:inviter.toUpperCase().replace('0X','0x'),counted:true}:{inviter:other,counted:false})
+  globalThis.fetch=async url=>{assert.match(String(url),/user\/bulk\?fids=7$/);return Response.json({users:[{fid:7,username:'alice'}]})}
+  const r=await handler(new Request('https://app.test/api/v4/mining?action=invites&inviter='+inviter))
+  assert.equal(r.status,200);assert.match(r.headers.get('cache-control'),/s-maxage=60/)
+  assert.deepEqual((await r.json()).invitees,[{fid:7,username:'alice',wallet:'0x'+'7'.repeat(40),counted:true}])
+  assert.match(calls[0].path,new RegExp('inviter_wallet=eq.'+inviter))
+  assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=invites&inviter=nope'))).status,400)
 })
 test('missing Neynar follower count is unknown rather than a fabricated x1',async()=>{
   delete cast.author.follower_count

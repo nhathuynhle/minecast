@@ -1,12 +1,22 @@
 import { json, requireFarcasterUser, requireWallet, supabase } from "../_lib/backend"
 import { CastLookupError, castTextKey, lookupMiningCast, requireRecentCast } from "../_lib/mining-cast"
-import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4 } from "../_lib/v4"
+import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4, inviteStatusV4 } from "../_lib/v4"
 
 export const config = { runtime: "edge" }
 const respond = (body: unknown, status = 200) => {
   const response = json(body, status)
   response.headers.set("Cache-Control", "no-store")
   return response
+}
+// Usernames are cosmetic: a failed lookup lists FIDs instead.
+async function usernames(fids: number[]) {
+  const key = process.env.NEYNAR_API_KEY, names = new Map<number, string>()
+  if (!key || !fids.length) return names
+  try {
+    const response = await fetch(`https://api.neynar.com/v2/farcaster/user/bulk?fids=${fids.slice(0, 100).join(",")}`, { headers: { "x-api-key": key }, signal: AbortSignal.timeout(6000) })
+    if (response.ok) for (const user of (await response.json()).users ?? []) names.set(Number(user.fid), String(user.username))
+  } catch { /* keep FIDs */ }
+  return names
 }
 export default async function handler(request: Request) {
   try {
@@ -33,6 +43,19 @@ export default async function handler(request: Request) {
       const result = await supabase(`v4_mining_sessions?${scopeV4(deployment)}&day=eq.${Number(day)}&select=${sessionColumns}&order=fid.asc&limit=100&offset=${Number(offset)}`)
       const entries = await result.json()
       return respond({ ...identityV4(deployment), day: Number(day), entries, nextOffset: entries.length === 100 ? Number(offset) + 100 : null, authoritativeRewards: false })
+    }
+    // Public: the people a wallet invited, as the distributor records them.
+    if (request.method === "GET" && url.searchParams.get("action") === "invites") {
+      const inviter = (url.searchParams.get("inviter") ?? "").toLowerCase()
+      if (!/^0x[0-9a-f]{40}$/.test(inviter)) return respond({ error: "Invalid inviter wallet." }, 400)
+      const result = await supabase(`v4_mining_sessions?${scopeV4(deployment)}&inviter_wallet=eq.${inviter}&select=fid,wallet_address&limit=200`)
+      const rows = [...new Map((await result.json() as { fid: number; wallet_address: string }[]).map(r => [r.wallet_address.toLowerCase(), r])).values()]
+      const status = await inviteStatusV4(deployment, rows)
+      const invited = rows.map((r, i) => ({ ...r, ...status[i] })).filter(r => r.inviter.toLowerCase() === inviter)
+      const names = await usernames(invited.map(r => r.fid))
+      const response = respond({ ...identityV4(deployment), invitees: invited.map(r => ({ fid: r.fid, username: names.get(r.fid) ?? null, wallet: r.wallet_address, counted: r.counted })) })
+      response.headers.set("Cache-Control", "public, max-age=0, s-maxage=60")
+      return response
     }
     if (request.method !== "GET" && request.method !== "POST") return respond({ error: "Method not allowed" }, 405)
     const fid = await requireFarcasterUser(request)
@@ -75,8 +98,11 @@ export default async function handler(request: Request) {
       p_started_at: new Date(Number(gate.network.timestamp) * 1000).toISOString(),
       p_follower_count: Number.isSafeInteger(followers) && followers! >= 0 ? followers : null, p_text_key: castTextKey(cast.text),
     }) })
-    const row = await result.json()
-    return respond({ ...identityV4(deployment), session: Array.isArray(row) ? row[0] : row }, 201)
+    const row = await result.json(), session = Array.isArray(row) ? row[0] : row
+    const inviter = typeof input.inviter === "string" && /^0x[0-9a-fA-F]{40}$/.test(input.inviter) && input.inviter.toLowerCase() !== wallet.toLowerCase() ? input.inviter.toLowerCase() : null
+    // Indexes the inviter's list only; a failure never blocks the session.
+    if (inviter && session?.id) await supabase(`v4_mining_sessions?id=eq.${session.id}`, { method: "PATCH", body: JSON.stringify({ inviter_wallet: inviter }) }).catch(() => {})
+    return respond({ ...identityV4(deployment), session }, 201)
   } catch (error) {
     if (error instanceof CastLookupError) return respond({ error: error.message }, error.status)
     const message = error instanceof Error ? error.message : "Session verification unavailable."

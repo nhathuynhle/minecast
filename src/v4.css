@@ -40,7 +40,10 @@
 .v4-message a, .v4-card a { display: inline-flex; align-items: center; gap: .4rem; color: #c9aafa; font-size: .8rem; min-height: 44px; }
 .v4-error { color: #ffa7b4; }
 .v4-success { color: #b7d9c8; text-align: center; }
+.v4-invitees { list-style: none; padding: 0; margin: .5rem 0; }
+.v4-invitees li { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #353044; overflow-wrap: anywhere; }
 .v4-max { background: none; border: 0; color: #c9aafa; font: inherit; font-weight: 600; margin-left: .6rem; padding: .6rem .2rem; cursor: pointer; }
+.v4-max:disabled { opacity: .5; cursor: default; }
 .v4-addresses { display: grid; gap: .4rem; }
 .v4-addresses a { display: flex; gap: .6rem; border-bottom: 1px solid #353044; }
 .v4-addresses code { margin-left: auto; }
