@@ -150,6 +150,43 @@ function decodeAction(config: V4Config, target: Address, data: Hex): V4ProposalA
   return { target, label: data.slice(0, 10) }
 }
 
+export type V4NodeRow = { key: Address; operator: Address; bond: bigint; counted: bigint; status: "Counting" | "Starting" | "Stopped" | "Slashed" }
+/** Every node that still holds a bond (rotated-out and withdrawn keys are skipped), largest bond first.
+ *  Null on registries deployed before keyCount existed. shortcut: reads at most 200 keys; page it if the network grows past that. */
+export async function readV4Nodes(client: PublicClient, config: V4Config): Promise<V4NodeRow[] | null> {
+  const registry = { address: config.registry, abi: registryAbi } as const
+  const count = await client.readContract({ ...registry, functionName: "keyCount" }).catch(() => null) as bigint | null
+  if (count === null) return null
+  const keys = await Promise.all(Array.from({ length: Math.min(Number(count), 200) }, (_, i) =>
+    client.readContract({ ...registry, functionName: "keyAt", args: [BigInt(i)] }) as Promise<Address>))
+  const rows = await Promise.all(keys.map(async key => {
+    const [[operator, , , endDay, weight, activated, slashed, withdrawn], pending] = await Promise.all([
+      client.readContract({ ...registry, functionName: "nodes", args: [key] }) as Promise<readonly [Address, bigint, bigint, bigint, bigint, boolean, boolean, boolean]>,
+      client.readContract({ ...registry, functionName: "pendingBond", args: [key] }) as Promise<bigint>])
+    if (withdrawn) return null
+    const status: V4NodeRow["status"] = slashed ? "Slashed" : endDay !== 2n ** 64n - 1n ? "Stopped" : activated ? "Counting" : "Starting"
+    return { key, operator, bond: slashed ? 0n : weight + pending, counted: status === "Counting" ? weight : 0n, status }
+  }))
+  return rows.filter((r): r is V4NodeRow => r !== null).sort((a, b) => (b.bond > a.bond ? 1 : b.bond < a.bond ? -1 : 0))
+}
+/** readyAt: when a waiting addition may count. startsAt: when a new key may activate. withdrawAt: 0 while it runs. */
+export type V4Node = { key: Address; weight: bigint; pending: bigint; readyAt: bigint; activated: boolean; startsAt: bigint; withdrawAt: bigint }
+/** The connected wallet's latest node that still holds a bond: waiting to start, running, or stopped and locked. */
+export async function readV4Node(client: PublicClient, config: V4Config, account: Address): Promise<V4Node | null> {
+  const registry = { address: config.registry, abi: registryAbi } as const
+  const keys = await client.readContract({ ...registry, functionName: "keysOf", args: [account] }) as readonly Address[]
+  for (const key of [...keys].reverse()) {
+    const [, startsAt, , , weight, activated, slashed, withdrawn] = await client.readContract({ ...registry, functionName: "nodes", args: [key] }) as readonly [Address, bigint, bigint, bigint, bigint, boolean, boolean, boolean]
+    if (slashed || withdrawn) continue // a rotated key is marked withdrawn: its bond moved to the newer key
+    // Registries deployed before addBond have no pendingBond: treat as nothing pending.
+    const [pending, readyAt, withdrawAt] = await Promise.all([
+      client.readContract({ ...registry, functionName: "pendingBond", args: [key] }).catch(() => 0n) as Promise<bigint>,
+      client.readContract({ ...registry, functionName: "pendingBondReadyAt", args: [key] }).catch(() => 0n) as Promise<bigint>,
+      client.readContract({ ...registry, functionName: "withdrawAt", args: [key] }) as Promise<bigint>])
+    return { key, weight, pending, readyAt, activated, startsAt, withdrawAt }
+  }
+  return null
+}
 /** Stake governance and treasury state for the miniapp: the latest proposals and voting power. The treasury has no spend path. */
 export async function readV4Governance(client: PublicClient, config: V4Config, network: V4Network, account?: Address, limit = 10) {
   const governor = config.governor

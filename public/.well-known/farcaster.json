@@ -1,17 +1,17 @@
 {
   "accountAssociation": {
-    "header": "eyJmaWQiOjMzNTY4OTgsInR5cGUiOiJjdXN0b2R5Iiwia2V5IjoiMHg4MzI4MTYzN0NjMkEyQ2M5ZTFiMTE0NDkwODYwODc1Njk3ZjgwMDNCIn0",
+    "header": "eyJmaWQiOjUyODgwMiwidHlwZSI6ImN1c3RvZHkiLCJrZXkiOiIweDMyM0U1YUVkMTM0YmQ4QzlEREZlZjEwODdkMThGM2Y2NGRBMzVlZjYifQ",
     "payload": "eyJkb21haW4iOiJtaW5lY2FzdC1iZXRhLnZlcmNlbC5hcHAifQ",
-    "signature": "UdtF8auRw8P2Xi9JMF2KP1GOqQcG1+fnQ6bwdUqNEp4pu2QoTj+Wbhtrc2+DJze+dJlZjew3FpXodd5vo0auvhw="
+    "signature": "g7BXpGY3gHbF3F3QBBynIO6Vtc+ALR2rehss58FVmbEmfIFbEoHD0uJat22p8e9TQeSm+Ly1IdwFBn3YjsWKBhs="
   },
   "frame": {
     "version": "1",
     "name": "MineCast",
-    "iconUrl": "https://minecast-beta.vercel.app/tokencast-logo.png",
+    "iconUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
     "homeUrl": "https://minecast-beta.vercel.app",
-    "imageUrl": "https://minecast-beta.vercel.app/tokencast-logo.png",
+    "imageUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
     "buttonTitle": "Mine $CAST",
-    "splashImageUrl": "https://minecast-beta.vercel.app/tokencast-logo.png",
+    "splashImageUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
     "splashBackgroundColor": "#0b0f17",
     "requiredCapabilities": [
       "actions.composeCast",

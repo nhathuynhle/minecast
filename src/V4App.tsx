@@ -5,7 +5,8 @@ import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, A
 import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
-import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, claimableDays, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Proposal } from "./lib/v4/read"
+import { amountsOf, quoteEth, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
+import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
 import { useLiveStats } from "./lib/v4/use-live-stats"
@@ -33,6 +34,7 @@ function Button({ children, onClick, disabled, secondary = false }: { children: 
   return <button type="button" className={secondary ? "v4-button secondary" : "v4-button"} onClick={onClick} disabled={disabled}>{children}</button>
 }
 
+const AMOUNT = /^\d+(\.\d{1,18})?$/ // a token amount with up to 18 decimals
 export default function V4App() {
   // Tell the host we are ready even while deployment configuration is incomplete.
   useEffect(() => { void bootFarcaster() }, [])
@@ -40,7 +42,7 @@ export default function V4App() {
     <Brand network="V4" /><Card title="V4 is getting ready"><p>{configuration.error}</p><p>Deployment addresses will be published before mining opens.</p></Card>
   </div></div>
 }
-function Brand({ network }: { network: string }) { return <header className="v4-brand"><div><img src="/tokencast-logo.png" alt="" /><h1>MineCast <small>V4</small></h1></div><span className="mc-network"><span className="v4-base" />{network}</span></header> }
+function Brand({ network }: { network: string }) { return <header className="v4-brand"><div><img src="/minecast-logo.png" alt="" /><h1>MineCast <small>V4</small></h1></div><span className="mc-network"><span className="v4-base" />{network}</span></header> }
 
 function ConnectedV4({ config }: { config: V4Config }) {
   const chain = config.chainId === 84532 ? baseSepolia : base
@@ -58,6 +60,14 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [stake, setStake] = useState<V4Stake | null>(null)
   const [dao, setDao] = useState<V4Dao | null>(null)
   const [gov, setGov] = useState<V4Governance | null>(null)
+  const [node, setNode] = useState<V4Node | null>(null)
+  const [pool, setPool] = useState<V4Pool | null>(null)
+  const [lpToken, setLpToken] = useState("")
+  const [lpEth, setLpEth] = useState("")
+  const [nodes, setNodes] = useState<V4NodeRow[] | null>(null)
+  const [bondAmount, setBondAmount] = useState("")
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [nodeKey, setNodeKey] = useState("")
   const [govError, setGovError] = useState("")
   const [sessions, setSessions] = useState<V4Session[]>([])
   const [eligible, setEligible] = useState(false)
@@ -102,7 +112,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
       && isAddress(stored.to) && /^0x[0-9a-f]*$/i.test(stored.data) && typeof stored.label === "string"
     setPending(valid ? stored : null)
     setTx(valid ? { status: "pending", hash: stored.hash, message: "A previous transaction is awaiting confirmation. Check its status." } : { status: "idle", message: "" })
-    setNetwork(null); setDayData(null); setStake(null); setDao(null); setUpdated(0)
+    setNetwork(null); setDayData(null); setStake(null); setDao(null); setNode(null); setPool(null); setUpdated(0)
     return () => { sequence.current++ }
   }, [account, pendingKey, scope])
   useEffect(() => { setCastLink(load<string>(castKey) ?? "") }, [castKey])
@@ -149,6 +159,10 @@ function ConnectedV4({ config }: { config: V4Config }) {
       if (current !== sequence.current) return
       sessionsRef.current = rows
       setNetwork(n); setDayData(d); setStake(st); setDao(gov); setSessions(rows); setEligible(canCast); setReady(claimable)
+      // The operator's own node is read only on the Network tab.
+      if (tab === "network" && account) await readV4Node(client, config, account).then(v => { if (current === sequence.current) setNode(v) }).catch(() => {})
+      if (tab === "token") await readV4Pool(client, config, account).then(v => { if (current === sequence.current) setPool(v) }).catch(() => {})
+      if (tab === "network") await readV4Nodes(client, config).then(v => { if (current === sequence.current) setNodes(v) }).catch(() => {})
       // Stake governance is read only while the DAO tab is open: it is the heaviest set of calls.
       if (tab === "dao" && config.governor) await readV4Governance(client, config, n, account)
         .then(g => { if (current === sequence.current) { setGov(g); setGovError("") } })
@@ -202,6 +216,29 @@ function ConnectedV4({ config }: { config: V4Config }) {
     actionBusy.current = true; setBusy(true)
     try { await confirmV4Transaction(client, pending, updateTransaction, remember); if (accountRef.current === account) await refresh() }
     finally { actionBusy.current = false; setBusy(false) }
+  }
+  async function bondAction(key: Address) {
+    try {
+      if (!/^\d+(\.\d{1,18})?$/.test(bondAmount.trim())) throw Error("Enter a token amount, using up to 18 decimal places.")
+      if (await transact({ kind: "addBond", key, amount: parseUnits(bondAmount.trim(), 18) })) setBondAmount("")
+    } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
+  }
+  async function registerAction() {
+    try {
+      if (!isAddress(nodeKey.trim())) throw Error("Enter the signing address your node software shows.")
+      if (account && getAddress(nodeKey.trim()) === getAddress(account)) throw Error("Use a separate signing key for the node, not this wallet.")
+      if (!/^\d+(\.\d{1,18})?$/.test(bondAmount.trim())) throw Error("Enter a token amount, using up to 18 decimal places.")
+      if (await transact({ kind: "registerNode", key: getAddress(nodeKey.trim()), amount: parseUnits(bondAmount.trim(), 18) })) { setNodeKey(""); setBondAmount("") }
+    } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
+  }
+  // Adds a full-range Uniswap V3 position at the pool price; the first deposit opens the pool at the price its two amounts set.
+  async function liquidityAction(p: V4Pool) {
+    try {
+      const parse = (v: string) => { if (!/^\d+(\.\d{1,18})?$/.test(v.trim())) throw Error("Enter an amount, using up to 18 decimal places."); return parseUnits(v.trim(), 18) }
+      const amountToken = parse(lpToken), amountEth = p.pool ? quoteEth(amountToken, p) : parse(lpEth)
+      if (await transact({ kind: "addLiquidity", positions: p.positions, weth: p.weth, castFirst: p.castFirst, to: account!, amountToken, amountEth,
+        ...(p.pool ? {} : { sqrtPriceX96: sqrtPriceFor(amountToken, amountEth, p.castFirst) }) })) { setLpToken(""); setLpEth("") }
+    } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
   }
   async function amountAction(kind: "stake" | "withdraw") {
     try {
@@ -311,7 +348,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
             <Button disabled={locked || !identity || !castLink.trim() || network.moved} secondary onClick={() => void postCast(true)}>Verify this cast</Button></details></>}
         </Card>
         <Card title="Invite friends" help={() => setGuide("invites")}><dl className="v4-stats"><Stat label="Counted invites">{network.invites} of 10</Stat><Stat label="Invite boost">×{(1 + network.invites * 0.1).toFixed(1)}</Stat></dl>
-          {invitees.length > 0 && <ul className="v4-invitees">{invitees.map(i => <li key={i.wallet}><span>{i.username ? `@${i.username}` : `FID ${i.fid}`}</span>
+          {invitees.length > 0 && <ul className="v4-list">{invitees.map(i => <li key={i.wallet}><span>{i.username ? `@${i.username}` : `FID ${i.fid}`}</span>
             <span className="v4-muted">{i.counted ? "Counted" : "Not counted yet"}</span></li>)}</ul>}
           {network.inviter !== zeroAddress && <p className="v4-muted">Invited by {short(network.inviter)}</p>}
           <Button secondary disabled={!account} onClick={() => void shareInvite()}><Send size={17} />{inviteNote || "Share invite link"}</Button>
@@ -323,13 +360,60 @@ function ConnectedV4({ config }: { config: V4Config }) {
       </>}
       {tab === "network" && <>
         <Card title="Validators" help={() => setGuide("network")}><dl className="v4-stats"><Stat label="Active validator bond">{tokens(network.totalBond, 0)}</Stat><Stat label="Minimum network bond">1,000,000</Stat><Stat label="Certificate threshold">More than ⅔</Stat><Stat label="Current day">{String(network.day)}</Stat></dl>
-</Card>
+
+          {nodes && nodes.length > 0 && <ul className="v4-list">{nodes.map(n => <li key={n.key}>
+            <span>{short(n.key)}<br /><small className="v4-muted">Operator {short(n.operator)}{n.operator.toLowerCase() === account?.toLowerCase() ? " (you)" : ""}</small></span>
+            <span>{tokens(n.bond, 0)}<br /><small className="v4-muted">{n.status}{n.counted > 0n && network.totalBond > 0n ? ` · ${(Number(n.counted * 1000n / network.totalBond) / 10).toFixed(1)}%` : ""}</small></span></li>)}</ul>}
+        </Card>
+        {node && <Card title="Your node"><dl className="v4-stats"><Stat label="Bond">{tokens(node.weight + node.pending, 0)}</Stat>
+          <Stat label="Waiting to count">{tokens(node.pending, 0)}</Stat></dl>
+          {node.withdrawAt > 0n ? (BigInt(timestamp) >= node.withdrawAt
+            ? <Button disabled={locked} onClick={() => void transact({ kind: "withdrawNode", key: node.key })}>Withdraw {tokens(node.weight + node.pending, 0)} CAST</Button>
+            : <p className="v4-muted">Stopped. The bond can be withdrawn from {new Date(Number(node.withdrawAt) * 1000).toLocaleString()}.</p>)
+          : <>{!node.activated && <p className="v4-muted">Starts counting after {new Date(Number(node.startsAt) * 1000).toLocaleString()}, from the next 00:00 UTC.</p>}
+            {node.pending > 0n && <p className="v4-muted">{BigInt(timestamp) < node.readyAt ? `The addition counts after ${new Date(Number(node.readyAt) * 1000).toLocaleString()}, from the next 00:00 UTC.` : "Ready: your node worker counts the addition within 10 minutes, from the next 00:00 UTC."}</p>}
+            {node.activated && <><label>Add CAST to your node<input inputMode="decimal" placeholder="0.00" value={bondAmount} onChange={e => setBondAmount(e.target.value)} /></label>
+              <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST. An addition waits 3 days like a new node; each addition restarts that wait.</p>
+              <Button disabled={locked || !bondAmount} onClick={() => void bondAction(node.key)}>Add to node bond</Button></>}
+            {!confirmStop ? <Button secondary disabled={locked} onClick={() => setConfirmStop(true)}>Stop this node</Button>
+              : <><p className="v4-error">The node stops counting from the next 00:00 UTC. The whole bond stays locked for 30 more days, then you withdraw it.{node.weight >= network.totalBond && node.activated ? " This is the only active node: mining stops for everyone until another node is active." : ""}</p>
+                <div className="v4-actions"><Button secondary onClick={() => setConfirmStop(false)}>Keep running</Button>
+                  <Button disabled={locked} onClick={() => { setConfirmStop(false); void transact({ kind: "exitNode", key: node.key }) }}>Stop node</Button></div></>}</>}
+        </Card>}
+        {!node && account && <Card title="Run a node" help={() => setGuide("network")}>
+          <label>Node signing address<input placeholder="0x…" value={nodeKey} onChange={e => setNodeKey(e.target.value)} /></label>
+          <label>Bond<input inputMode="decimal" placeholder="1000000" value={bondAmount} onChange={e => setBondAmount(e.target.value)} /></label>
+          <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST. The minimum is 1,000,000. The node starts counting 3 days after you register, from the next 00:00 UTC; its software activates itself. Set up the node server first (see the guide).</p>
+          <Button disabled={locked || !nodeKey || !bondAmount} onClick={() => void registerAction()}>Register node</Button>
+        </Card>}
         <Card title="Rewards" help={() => setGuide("rewards")}><dl className="v4-stats"><Stat label="Followers">×1 to ×10</Stat><Stat label="Likes and recasts">×0 to ×10</Stat><Stat label="Node">×3</Stat><Stat label="Invites">Up to ×2</Stat><Stat label="Burn boost">Up to ×200 total</Stat><Stat label="Wallet cap">1% of the pool</Stat><Stat label="Unshared pool">95% DAO, 5% stakers</Stat></dl></Card>
       </>}
       {tab === "token" && <>
         <Card title="TOKENCAST ($CAST)" help={() => setGuide("token")}><div className="v4-reward">{account ? tokens(network.balance) : "—"} <small>in your wallet</small></div>
           <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">2,100,000</Stat></dl>
           <a href={`${explorer}/token/${config.token}${account ? `?a=${account}` : ""}`} target="_blank" rel="noreferrer">View token on explorer <ExternalLink size={14} /></a></Card>
+        {pool && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
+          <dl className="v4-stats"><Stat label="Pool CAST">{tokens(pool.poolToken, 0)}</Stat><Stat label="Pool ETH">{tokens(pool.poolEth, 4)}</Stat>
+            <Stat label="ETH per 1M CAST">{tokens(quoteEth(10n ** 24n, pool), 6)}</Stat>
+            <Stat label="Your share">{pool.liquidity > 0n ? (Number(pool.mine.reduce((sum, m) => sum + m.liquidity, 0n) * 100000n / pool.liquidity) / 1000).toFixed(3) : "0"}%</Stat></dl>
+          {pool.mine.length > 0 && <ul className="v4-list">{pool.mine.map(m => <li key={String(m.id)}>
+            <span>#{String(m.id)}<br /><small className="v4-muted">{tokens(m.token, 0)} CAST + {tokens(m.eth, 5)} ETH</small></span>
+            <Button secondary disabled={locked} onClick={() => { const held = amountsOf(m.liquidity, pool); void transact({ kind: "removeLiquidity", positions: pool.positions, castFirst: pool.castFirst,
+              to: account!, id: m.id, liquidity: m.liquidity, minToken: withSlippage(held.token), minEth: withSlippage(held.eth) }) }}>Withdraw</Button></li>)}</ul>}
+          <label>CAST to add<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value)} /></label>
+          <p className="v4-muted">{AMOUNT.test(lpToken.trim()) ? `Needs ${tokens(quoteEth(parseUnits(lpToken.trim(), 18), pool), 6)} ETH at the current price. ` : ""}In your wallet: {tokens(network.balance)} CAST.</p>
+          <Button disabled={locked || !account || !lpToken} onClick={() => void liquidityAction(pool)}>Add liquidity</Button>
+          <p className="v4-muted">Each deposit is a full-range position you own (an NFT in your wallet); withdraw it any time with its earned fees. Swaps pay a 1% fee into the pool. If the price moves, you get back a different mix of CAST and ETH.</p>
+        </> : <>
+          {/* Uniswap pools are permissionless, so gating this button would protect nothing; the first deposit sets the price. */}
+          <p className="v4-muted">The CAST/ETH pool is not open yet. The first deposit opens it and sets the starting price.</p>
+          <label>CAST<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value)} /></label>
+          <label>ETH<input inputMode="decimal" placeholder="0.00" value={lpEth} onChange={e => setLpEth(e.target.value)} /></label>
+          {AMOUNT.test(lpToken.trim()) && AMOUNT.test(lpEth.trim()) && parseUnits(lpToken.trim(), 18) > 0n &&
+            <p className="v4-muted">Starting price: {tokens(parseUnits(lpEth.trim(), 18) * 10n ** 24n / parseUnits(lpToken.trim(), 18), 6)} ETH per 1M CAST.</p>}
+          <Button disabled={locked || !account || !lpToken || !lpEth} onClick={() => void liquidityAction(pool)}>Open the pool</Button>
+        </>}
+        </Card>}
         <Card title="V4 contracts"><div className="v4-addresses">{(["token", "distributor", "staking", "dao", "registry"] as const).map(key => <a key={key} href={`${explorer}/address/${config[key]}`} target="_blank" rel="noreferrer"><span>{key}</span><code>{short(config[key])}</code><ExternalLink size={14} /></a>)}</div><p className="v4-muted">{chain.name}, block {String(network.blockNumber)}</p></Card>
       </>}
       {tab === "dao" && <>

@@ -7,7 +7,8 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-/// @notice Permissionless validator escrow. Amounts are immutable per position; its operator may rotate the signing key.
+/// @notice Permissionless validator escrow. Its operator may rotate the signing key and add to a running
+///         position; an addition waits JOIN_DELAY like a new registration.
 /// @dev An operator may create several positions, but splitting never increases voting weight.
 contract MineCastNodeRegistryV4 is ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -50,6 +51,13 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
     ///         such day + 1, so only the following day extends the run.
     mapping(address signingKey => uint256) public behindRun;
     mapping(address signingKey => uint256) public behindUntil;
+    /// @notice CAST added to a running key that does not count yet, and when it may.
+    mapping(address signingKey => uint256) public pendingBond;
+    mapping(address signingKey => uint64) public pendingBondReadyAt;
+    /// @dev Signing weight by day, so an addition never changes a past day's weight.
+    mapping(address signingKey => Checkpoints.Trace208) private _weightOf;
+    /// @dev Every signing key ever registered or rotated in, so apps can list the network without scanning logs.
+    address[] private _allKeys;
 
     error InvalidNode();
     error InvalidPhase();
@@ -62,6 +70,8 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
     event Ejected(address indexed signingKey, uint256 indexed endDay, uint256 lastActiveDay);
     event EjectedByGovernance(address indexed signingKey, uint256 indexed endDay);
     event KeyRotated(address indexed oldKey, address indexed newKey, uint256 indexed day);
+    event BondAdded(address indexed signingKey, uint256 amount, uint256 readyAt);
+    event BondActivated(address indexed signingKey, uint256 indexed day, uint256 weight);
 
     constructor(TokenCastOpenV4 token_) {
         if (address(token_).code.length == 0) revert InvalidNode();
@@ -76,6 +86,7 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
         nodes[signingKey] = Node(msg.sender, uint64(block.timestamp + JOIN_DELAY), NEVER, NEVER,
             uint208(amount), false, false, false);
         _keysOf[msg.sender].push(signingKey);
+        _allKeys.push(signingKey);
         totalEscrowed += amount;
         emit Registered(signingKey, msg.sender, amount, block.timestamp + JOIN_DELAY);
     }
@@ -87,9 +98,38 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
         uint48 day = _nextDay();
         n.activated = true;
         n.startDay = day;
+        _weightOf[signingKey].push(day, n.weight);
         certifiedMark[signingKey] = certifiedDays;
         _totalWeight.push(day, _totalWeight.latest() + n.weight);
         emit Activated(signingKey, day, n.weight);
+    }
+
+    /// @notice Add CAST to a running key, so one node can grow instead of starting another. Like a new
+    ///         registration, the addition waits JOIN_DELAY (each addition restarts it), then counts from the
+    ///         next daily boundary once activated.
+    function addBond(address signingKey, uint256 amount) external nonReentrant {
+        Node storage n = nodes[signingKey];
+        if (msg.sender != n.operator) revert Unauthorized();
+        if (!n.activated || n.endDay != NEVER || n.slashed || amount == 0
+            || uint256(n.weight) + pendingBond[signingKey] + amount > type(uint208).max) revert InvalidPhase();
+        IERC20(address(token)).safeTransferFrom(msg.sender, address(this), amount);
+        pendingBond[signingKey] += amount;
+        pendingBondReadyAt[signingKey] = uint64(block.timestamp + JOIN_DELAY);
+        totalEscrowed += amount;
+        emit BondAdded(signingKey, amount, block.timestamp + JOIN_DELAY);
+    }
+
+    /// @notice Anyone can count a matured addition; like activateNode it affects only the next daily boundary.
+    function activateBond(address signingKey) external {
+        Node storage n = nodes[signingKey];
+        uint256 amount = pendingBond[signingKey];
+        if (amount == 0 || n.endDay != NEVER || n.slashed || block.timestamp < pendingBondReadyAt[signingKey]) revert InvalidPhase();
+        uint48 day = _nextDay();
+        pendingBond[signingKey] = 0;
+        n.weight += uint208(amount);
+        _weightOf[signingKey].push(day, n.weight);
+        _totalWeight.push(day, _totalWeight.latest() + uint208(amount));
+        emit BondActivated(signingKey, day, n.weight);
     }
 
     /// @notice Leave future snapshots. All past-day liabilities remain locked for 30 days.
@@ -111,7 +151,10 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
         o.endDay = day;
         o.withdrawn = true; // the escrow moved; total weight is unchanged across the switch
         nodes[newKey] = Node(msg.sender, uint64(block.timestamp), day, NEVER, o.weight, true, false, false);
+        _weightOf[newKey].push(day, o.weight);
+        (pendingBond[newKey], pendingBondReadyAt[newKey], pendingBond[oldKey]) = (pendingBond[oldKey], pendingBondReadyAt[oldKey], 0);
         _keysOf[msg.sender].push(newKey);
+        _allKeys.push(newKey);
         successorOf[oldKey] = newKey;
         certifiedMark[newKey] = certifiedDays;
         emit KeyRotated(oldKey, newKey, day);
@@ -179,6 +222,9 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
 
     /// @notice Every signing key ever registered by `operator`, including exited ones.
     function keysOf(address operator) external view returns (address[] memory) { return _keysOf[operator]; }
+    /// @notice Every signing key in registration order (rotated-in keys included); read a key's state with `nodes`.
+    function keyCount() external view returns (uint256) { return _allKeys.length; }
+    function keyAt(uint256 index) external view returns (address) { return _allKeys[index]; }
 
     function _exit(address signingKey, Node storage n) private {
         uint48 day = _nextDay();
@@ -193,9 +239,11 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
         if (msg.sender != n.operator) revert Unauthorized();
         if (n.endDay == NEVER || n.withdrawn || n.slashed || block.timestamp < _withdrawAt(n)) revert InvalidPhase();
         n.withdrawn = true;
-        totalEscrowed -= n.weight;
-        IERC20(address(token)).safeTransfer(n.operator, n.weight);
-        emit Withdrawn(signingKey, n.operator, n.weight);
+        uint256 amount = n.weight + pendingBond[signingKey]; // an addition that never counted returns too
+        pendingBond[signingKey] = 0;
+        totalEscrowed -= amount;
+        IERC20(address(token)).safeTransfer(n.operator, amount);
+        emit Withdrawn(signingKey, n.operator, amount);
     }
 
     /// @notice Burn escrow only after the fixed distributor proves two conflicting signatures.
@@ -217,15 +265,18 @@ contract MineCastNodeRegistryV4 is ReentrancyGuard {
             n.endDay = day;
             _totalWeight.push(day, _totalWeight.latest() - n.weight);
         }
-        totalEscrowed -= n.weight;
-        token.burn(n.weight);
-        emit Slashed(signingKey, offenseDay, n.weight);
+        uint256 amount = n.weight + pendingBond[holder]; // the whole escrow burns, pending additions included
+        pendingBond[holder] = 0;
+        totalEscrowed -= amount;
+        token.burn(amount);
+        emit Slashed(signingKey, offenseDay, amount);
     }
 
     /// @notice Fixed signing weight at the start of a day; excludes later deposits and exits.
     function weightAt(address signingKey, uint256 day) public view returns (uint256) {
         Node storage n = nodes[signingKey];
-        return n.activated && day >= n.startDay && day < n.endDay ? n.weight : 0;
+        return n.activated && day >= n.startDay && day < n.endDay && day <= type(uint48).max
+            ? _weightOf[signingKey].upperLookup(uint48(day)) : 0;
     }
 
     /// @notice Snapshot denominator includes offline validators. Slashing only affects future days.

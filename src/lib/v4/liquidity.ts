@@ -1,0 +1,123 @@
+import { encodeFunctionData, parseAbi, zeroAddress, type Address, type Hex, type PublicClient } from "viem"
+import { tokenAbi } from "./abi"
+import { type V4Config } from "./config"
+
+/** Official Uniswap V3 on Base and Base Sepolia (developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments). */
+export const UNISWAP_V3: Partial<Record<number, { factory: Address; positions: Address; weth: Address }>> = {
+  8453: { factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", positions: "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1", weth: "0x4200000000000000000000000000000000000006" },
+  84532: { factory: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24", positions: "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2", weth: "0x4200000000000000000000000000000000000006" },
+}
+/** One pool: the 1% fee tier (tick spacing 200) and the full price range, so a position needs no upkeep. */
+export const FEE = 10_000
+export const TICK_LOWER = -887_200
+export const TICK_UPPER = 887_200
+const Q96 = 2n ** 96n
+const MAX_UINT128 = 2n ** 128n - 1n
+
+export const positionsAbi = parseAbi([
+  "function multicall(bytes[] data) payable returns (bytes[] results)",
+  "function createAndInitializePoolIfNecessary(address token0, address token1, uint24 fee, uint160 sqrtPriceX96) payable returns (address pool)",
+  "function mint((address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)",
+  "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function burn(uint256 tokenId) payable",
+  "function refundETH() payable",
+  "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+  "function sweepToken(address token, uint256 amountMinimum, address recipient) payable",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)",
+  "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
+])
+const factoryAbi = parseAbi(["function getPool(address tokenA, address tokenB, uint24 fee) view returns (address)"])
+const poolAbi = parseAbi([
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function liquidity() view returns (uint128)",
+])
+
+export type V4Position = { id: bigint; liquidity: bigint; token: bigint; eth: bigint }
+/** castFirst: CAST sorts before WETH, so it is the pool's token0. sqrtPriceX96 is 0 until the pool exists. */
+export type V4Pool = { positions: Address; weth: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; liquidity: bigint
+  poolToken: bigint; poolEth: bigint; mine: V4Position[] }
+
+export const withSlippage = (amount: bigint) => amount * 99n / 100n // 1% below, so a moving price cannot fill far off
+
+/** ETH that matches `amountToken` at the pool price; 0 while the pool does not exist. */
+export function quoteEth(amountToken: bigint, p: Pick<V4Pool, "sqrtPriceX96" | "castFirst">) {
+  if (p.sqrtPriceX96 === 0n) return 0n
+  const square = p.sqrtPriceX96 * p.sqrtPriceX96 // price of token0 in token1, times 2^192
+  return p.castFirst ? amountToken * square / 2n ** 192n : amountToken * 2n ** 192n / square
+}
+/** The starting pool price that the first deposit's two amounts describe. */
+export function sqrtPriceFor(amountToken: bigint, amountEth: bigint, castFirst: boolean) {
+  const [amount0, amount1] = castFirst ? [amountToken, amountEth] : [amountEth, amountToken]
+  return sqrt(amount1 * 2n ** 192n / amount0)
+}
+/** Token and ETH held by a full-range position at the current price (the range edges are negligibly far). */
+export function amountsOf(liquidity: bigint, p: Pick<V4Pool, "sqrtPriceX96" | "castFirst">) {
+  if (p.sqrtPriceX96 === 0n) return { token: 0n, eth: 0n }
+  const amount0 = liquidity * Q96 / p.sqrtPriceX96, amount1 = liquidity * p.sqrtPriceX96 / Q96
+  return p.castFirst ? { token: amount0, eth: amount1 } : { token: amount1, eth: amount0 }
+}
+function sqrt(value: bigint) {
+  if (value < 2n) return value
+  let x = value, y = (x + 1n) / 2n
+  while (y < x) { x = y; y = (x + value / x) / 2n }
+  return x
+}
+
+export async function readV4Pool(client: PublicClient, config: V4Config, account?: Address, v3 = UNISWAP_V3[config.chainId]): Promise<V4Pool | null> {
+  if (!v3) return null
+  const castFirst = config.token.toLowerCase() < v3.weth.toLowerCase()
+  const poolAddress = await client.readContract({ address: v3.factory, abi: factoryAbi, functionName: "getPool", args: [config.token, v3.weth, FEE] })
+  const empty = { positions: v3.positions, weth: v3.weth, castFirst, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
+  if (poolAddress === zeroAddress) return empty
+  const balance = (token: Address) => client.readContract({ address: token, abi: tokenAbi, functionName: "balanceOf", args: [poolAddress] }) as Promise<bigint>
+  const [[sqrtPriceX96], liquidity, poolToken, poolEth] = await Promise.all([
+    client.readContract({ address: poolAddress, abi: poolAbi, functionName: "slot0" }),
+    client.readContract({ address: poolAddress, abi: poolAbi, functionName: "liquidity" }),
+    balance(config.token), balance(v3.weth)])
+  const pool = { ...empty, pool: poolAddress, sqrtPriceX96, liquidity, poolToken, poolEth }
+  if (!account) return pool
+  // Positions are enumerable NFTs. shortcut: reads the first 50 per wallet; page it if someone holds more.
+  const count = await client.readContract({ address: v3.positions, abi: positionsAbi, functionName: "balanceOf", args: [account] })
+  const ids = await Promise.all(Array.from({ length: Math.min(Number(count), 50) }, (_, i) =>
+    client.readContract({ address: v3.positions, abi: positionsAbi, functionName: "tokenOfOwnerByIndex", args: [account, BigInt(i)] })))
+  const [token0, token1] = castFirst ? [config.token, v3.weth] : [v3.weth, config.token]
+  const mine: V4Position[] = []
+  for (const id of ids) {
+    const p = await client.readContract({ address: v3.positions, abi: positionsAbi, functionName: "positions", args: [id] })
+    // Only this pool's full-range positions; anything else is managed on Uniswap itself.
+    if (p[2].toLowerCase() !== token0.toLowerCase() || p[3].toLowerCase() !== token1.toLowerCase() || p[4] !== FEE
+      || p[5] !== TICK_LOWER || p[6] !== TICK_UPPER || (p[7] === 0n && p[10] === 0n && p[11] === 0n)) continue
+    const held = amountsOf(p[7], pool), [owedToken, owedEth] = castFirst ? [p[10], p[11]] : [p[11], p[10]]
+    mine.push({ id, liquidity: p[7], token: held.token + owedToken, eth: held.eth + owedEth })
+  }
+  return { ...pool, mine }
+}
+
+const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 20 * 60) // a held transaction cannot fill much later
+
+/** Opens (if `sqrtPriceX96` is given) and adds a full-range position; ETH is wrapped by the manager and the unused part refunded. */
+export function addCalls(cast: Address, a: { weth: Address; castFirst: boolean; to: Address; amountToken: bigint; amountEth: bigint; sqrtPriceX96?: bigint }): Hex[] {
+  const [token0, token1] = a.castFirst ? [cast, a.weth] : [a.weth, cast]
+  const [amount0, amount1] = a.castFirst ? [a.amountToken, a.amountEth] : [a.amountEth, a.amountToken]
+  return [
+    ...(a.sqrtPriceX96 ? [encodeFunctionData({ abi: positionsAbi, functionName: "createAndInitializePoolIfNecessary", args: [token0, token1, FEE, a.sqrtPriceX96] })] : []),
+    encodeFunctionData({ abi: positionsAbi, functionName: "mint", args: [{ token0, token1, fee: FEE, tickLower: TICK_LOWER, tickUpper: TICK_UPPER,
+      amount0Desired: amount0, amount1Desired: amount1, amount0Min: withSlippage(amount0), amount1Min: withSlippage(amount1), recipient: a.to, deadline: deadline() }] }),
+    encodeFunctionData({ abi: positionsAbi, functionName: "refundETH" }),
+  ]
+}
+/** Withdraws a whole position with its fees: CAST and ETH (unwrapped) go to `to`, and the emptied NFT is burned. */
+export function withdrawCalls(cast: Address, a: { castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }): Hex[] {
+  const [amount0Min, amount1Min] = a.castFirst ? [a.minToken, a.minEth] : [a.minEth, a.minToken]
+  return [
+    // The manager rejects a zero decrease; a position holding only earned fees goes straight to collect.
+    ...(a.liquidity > 0n ? [encodeFunctionData({ abi: positionsAbi, functionName: "decreaseLiquidity", args: [{ tokenId: a.id, liquidity: a.liquidity, amount0Min, amount1Min, deadline: deadline() }] })] : []),
+    // recipient 0 keeps both tokens in the manager for the two payouts below.
+    encodeFunctionData({ abi: positionsAbi, functionName: "collect", args: [{ tokenId: a.id, recipient: zeroAddress, amount0Max: MAX_UINT128, amount1Max: MAX_UINT128 }] }),
+    encodeFunctionData({ abi: positionsAbi, functionName: "unwrapWETH9", args: [0n, a.to] }),
+    encodeFunctionData({ abi: positionsAbi, functionName: "sweepToken", args: [cast, 0n, a.to] }),
+    encodeFunctionData({ abi: positionsAbi, functionName: "burn", args: [a.id] }),
+  ]
+}

@@ -1,15 +1,20 @@
 import { createWalletClient, custom, encodeFunctionData, getAddress, zeroAddress, type Abi, type Address, type Hash, type Hex, type PublicClient } from "viem"
 import { base, baseSepolia } from "viem/chains"
 import { ethereumProviderForChain } from "../farcaster"
-import { tokenAbi, distributorAbi, stakingAbi, daoAbi, governorAbi } from "./abi"
+import { tokenAbi, distributorAbi, stakingAbi, daoAbi, governorAbi, registryAbi } from "./abi"
 import { type V4Config } from "./config"
 import { verifyV4 } from "./read"
+import { addCalls, positionsAbi, withdrawCalls } from "./liquidity"
 
 export type V4Action =
   | { kind: "claim" | "activateDay"; day: bigint }
   | { kind: "startMining"; fid: bigint; castHash: Hex; claimDays?: bigint[]; inviter?: Address }
   | { kind: "claimMany"; days: bigint[] }
   | { kind: "stake" | "withdraw"; amount: bigint }
+  | { kind: "addBond" | "registerNode"; key: Address; amount: bigint }
+  | { kind: "exitNode" | "withdrawNode"; key: Address }
+  | { kind: "addLiquidity"; positions: Address; weth: Address; castFirst: boolean; to: Address; amountToken: bigint; amountEth: bigint; sqrtPriceX96?: bigint }
+  | { kind: "removeLiquidity"; positions: Address; castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }
   | { kind: "revokeApproval" | "openVote" | "buyBoost" }
   | { kind: "claimStake" | "finalizeEpoch" | "sweepEpoch"; epoch: bigint }
   | { kind: "vote"; month: bigint; yes: boolean }
@@ -24,7 +29,7 @@ function governorOf(config: V4Config) {
   if (!config.governor) throw Error("Stake governance is not configured for this deployment.")
   return { address: config.governor, abi: governorAbi as Abi }
 }
-export function actionCall(config: V4Config, action: V4Action): { address: Address; abi: Abi; functionName: string; args: readonly unknown[]; label: string } {
+export function actionCall(config: V4Config, action: V4Action): { address: Address; abi: Abi; functionName: string; args: readonly unknown[]; label: string; value?: bigint } {
   const staking = { address: config.staking, abi: stakingAbi }
   const mining = { address: config.distributor, abi: distributorAbi }
   const dao = { address: config.dao, abi: daoAbi }
@@ -39,6 +44,17 @@ export function actionCall(config: V4Config, action: V4Action): { address: Addre
     case "stake": case "withdraw":
       if (action.amount <= 0n) throw Error("Enter an amount greater than zero.")
       return { ...staking, functionName: action.kind, args: [action.amount], label: action.kind === "stake" ? "Stake" : "Withdraw stake" }
+    case "addBond": case "registerNode":
+      if (action.amount <= 0n) throw Error("Enter an amount greater than zero.")
+      if (action.kind === "registerNode" && action.amount < 10n ** 24n) throw Error("A node needs a bond of at least 1,000,000 CAST.")
+      return { address: config.registry, abi: registryAbi as Abi, functionName: action.kind, args: [action.key, action.amount],
+        label: action.kind === "addBond" ? "Add to node bond" : "Register node" }
+    case "exitNode": return { address: config.registry, abi: registryAbi as Abi, functionName: "requestExit", args: [action.key], label: "Stop node" }
+    case "withdrawNode": return { address: config.registry, abi: registryAbi as Abi, functionName: "withdrawNode", args: [action.key], label: "Withdraw node bond" }
+    case "addLiquidity": return { address: action.positions, abi: positionsAbi as Abi, functionName: "multicall", value: action.amountEth,
+      args: [addCalls(config.token, action)], label: action.sqrtPriceX96 ? "Open the pool" : "Add liquidity" }
+    case "removeLiquidity": return { address: action.positions, abi: positionsAbi as Abi, functionName: "multicall",
+      args: [withdrawCalls(config.token, action)], label: "Withdraw liquidity" }
     case "buyBoost": return { address: config.token, abi: tokenAbi, functionName: "buyBoostLevel", args: [], label: "Burn for the next boost level" }
     case "revokeApproval": return { address: config.token, abi: tokenAbi, functionName: "approve", args: [config.staking, 0n], label: "Remove staking approval" }
     case "claimStake": return { ...staking, functionName: "claim", args: [action.epoch], label: "Staking reward" }
@@ -115,7 +131,7 @@ export async function executeV4Action(client: PublicClient, config: V4Config, ac
       // Repeat account/network checks after an approval or wallet interaction.
       const [current] = await wallet.getAddresses()
       if (!current || getAddress(current) !== getAddress(account) || await wallet.getChainId() !== chain.id) throw Error("Wallet or network changed. Reconnect and try again.")
-      const { request } = await client.simulateContract({ address: call.address, abi: call.abi, functionName: call.functionName, args: call.args, account })
+      const { request } = await client.simulateContract({ address: call.address, abi: call.abi, functionName: call.functionName, args: call.args, account, value: call.value })
       const data = encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args })
       update({ status: "signature", message: `Confirm ${call.label.toLowerCase()} in your wallet.` })
       const hash = await wallet.writeContract(request)
@@ -123,16 +139,25 @@ export async function executeV4Action(client: PublicClient, config: V4Config, ac
       remember(pending)
       return confirmV4Transaction(client, pending, update, remember)
     }
-    if (action.kind === "stake") {
-      if (action.amount <= 0n) throw Error("Enter an amount greater than zero.")
+    const call = actionCall(config, action) // validates the inputs before any approval is asked for
+    if (action.kind === "addLiquidity") {
+      if (action.amountToken <= 0n || action.amountEth <= 0n) throw Error("Enter an amount greater than zero.")
+      if (action.amountEth > await client.getBalance({ address: account })) throw Error("Not enough ETH in your wallet for this deposit and its fee.")
+    }
+    const bond = action.kind === "addBond" || action.kind === "registerNode"
+    if (action.kind === "stake" || bond || action.kind === "addLiquidity") {
+      const amount = action.kind === "addLiquidity" ? action.amountToken : action.amount
+      if (amount <= 0n) throw Error("Enter an amount greater than zero.")
+      const spender = action.kind === "addLiquidity" ? action.positions : bond ? config.registry : config.staking
       const [balance, allowance] = await Promise.all([
         client.readContract({ address: config.token, abi: tokenAbi, functionName: "balanceOf", args: [account] }),
-        client.readContract({ address: config.token, abi: tokenAbi, functionName: "allowance", args: [account, config.staking] }),
+        client.readContract({ address: config.token, abi: tokenAbi, functionName: "allowance", args: [account, spender] }),
       ])
-      if (action.amount > balance) throw Error("Stake amount exceeds your onchain balance.")
-      if (allowance < action.amount && !await send({ address: config.token, abi: tokenAbi, functionName: "approve", args: [config.staking, action.amount], label: "Exact staking approval" })) return false
+      if (amount > balance) throw Error("The amount exceeds your onchain balance.")
+      if (allowance < amount && !await send({ address: config.token, abi: tokenAbi, functionName: "approve", args: [spender, amount],
+        label: action.kind === "addLiquidity" ? "Exact liquidity approval" : bond ? "Exact node bond approval" : "Exact staking approval" })) return false
     }
-    return await send(actionCall(config, action))
+    return await send(call)
   } catch (error) {
     update(isRejection(error) ? { status: "idle", message: "Wallet request cancelled." } : { status: "error", message: friendlyV4Error(error) })
     return false

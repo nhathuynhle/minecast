@@ -230,5 +230,45 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
     await action({ kind: 'withdraw', amount })
     assert.equal((await network()).totalStaked, 0n)
   })
+  await t.test('a node operator adds CAST to the running node from the app; it waits before counting', async () => {
+    assert.equal(await readApp.readV4Node(c, config, miner), null)
+    let node = await readApp.readV4Node(c, config, admin)
+    assert.equal(node.key, key.address); assert.equal(node.pending, 0n)
+    selected = admin
+    await action({ kind: 'addBond', key: key.address, amount: parseEther('10') }, 'confirmed', admin)
+    selected = miner
+    node = await readApp.readV4Node(c, config, admin)
+    assert.equal(node.pending, parseEther('10')); assert.ok(node.readyAt > (await c.getBlock()).timestamp)
+    assert.equal(node.withdrawAt, 0n); assert.equal(node.activated, true)
+    const [row] = await readApp.readV4Nodes(c, config)
+    assert.deepEqual([row.key, row.operator, row.bond, row.status], [key.address, admin, node.weight + node.pending, 'Counting'])
+    assert.equal(row.counted, node.weight)
+  })
+  await t.test('the operator stops the node from the app and withdraws the whole bond 30 days later', async () => {
+    let node = await readApp.readV4Node(c, config, admin)
+    const bond = node.weight + node.pending
+    selected = admin
+    await action({ kind: 'exitNode', key: key.address }, 'confirmed', admin)
+    node = await readApp.readV4Node(c, config, admin)
+    assert.ok(node.withdrawAt > (await c.getBlock()).timestamp)
+    await action({ kind: 'withdrawNode', key: key.address }, 'error', admin) // still locked
+    await at(node.withdrawAt)
+    const before = await c.readContract({ ...token, functionName: 'balanceOf', args: [admin] })
+    await action({ kind: 'withdrawNode', key: key.address }, 'confirmed', admin)
+    selected = miner
+    assert.equal(await c.readContract({ ...token, functionName: 'balanceOf', args: [admin] }), before + bond)
+    assert.equal(await readApp.readV4Node(c, config, admin), null)
+  })
+  await t.test('a wallet without a node registers one from the app: under 1M is refused before any approval', async () => {
+    const fresh = privateKeyToAccount(generatePrivateKey()).address
+    selected = admin
+    const { updates, pending } = await action({ kind: 'registerNode', key: fresh, amount: parseEther('999999') }, 'error', admin)
+    assert.match(updates.at(-1).message, /at least 1,000,000/); assert.equal(pending.length, 0)
+    await action({ kind: 'registerNode', key: fresh, amount: parseEther('1000000') }, 'confirmed', admin)
+    selected = miner
+    const node = await readApp.readV4Node(c, config, admin)
+    assert.deepEqual([node.key, node.weight, node.activated], [fresh, parseEther('1000000'), false])
+    assert.ok(node.startsAt > (await c.getBlock()).timestamp + 3n * DAY - 60n) // waits the 3-day join delay
+  })
   if (process.env.V4_BROWSER_CHECK === '1') await t.test('mobile and desktop V4 views use real chain data without overflow', () => checkBrowser(config, url, miner, t))
 })

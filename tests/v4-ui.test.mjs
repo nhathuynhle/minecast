@@ -94,3 +94,41 @@ test('all action targets are V4 components and wallet cancellation is handled', 
   assert.throws(() => actionCall(config, { kind: 'stake', amount: 0n }))
   assert.equal(isRejection({ cause: { code: 4001 } }), true)
 })
+
+test('liquidity (Uniswap V3): price math, full-range mint with refund, whole withdrawal with fees and burn', async () => {
+  const lp = await loadModule('src/lib/v4/liquidity.ts')
+  const { decodeFunctionData } = await import('viem')
+  const v3 = lp.UNISWAP_V3[8453]
+  assert.ok(lp.UNISWAP_V3[84532].positions !== v3.positions) // Base Sepolia has its own deployment, so the flow can be tried on testnet
+  const e18 = 10n ** 18n, cast = 2_000_000n * e18, eth = e18 // 2M CAST per ETH
+  for (const castFirst of [true, false]) {
+    const sqrtPriceX96 = lp.sqrtPriceFor(cast, eth, castFirst)
+    const quoted = lp.quoteEth(1_000_000n * e18, { sqrtPriceX96, castFirst })
+    assert.ok(quoted > 499_999n * 10n ** 12n && quoted <= 5n * 10n ** 17n) // 0.5 ETH within integer rounding
+    const held = lp.amountsOf(10n ** 21n, { sqrtPriceX96, castFirst }) // a position's two sides keep the pool price
+    assert.ok(held.token / held.eth >= 1_999_999n && held.token / held.eth <= 2_000_000n)
+  }
+  assert.equal(lp.quoteEth(1n, { sqrtPriceX96: 0n, castFirst: true }), 0n)
+  assert.equal(lp.withSlippage(1000n), 990n)
+  assert.ok(lp.TICK_LOWER % 200 === 0); assert.equal(lp.TICK_UPPER, -lp.TICK_LOWER); assert.ok(lp.TICK_UPPER <= 887272)
+  const to = '0x' + '7'.repeat(40), castFirst = config.token.toLowerCase() < v3.weth.toLowerCase()
+  const decode = data => decodeFunctionData({ abi: lp.positionsAbi, data })
+  const open = actionCall(config, { kind: 'addLiquidity', positions: v3.positions, weth: v3.weth, castFirst, to, amountToken: 10n, amountEth: 5n, sqrtPriceX96: 123n })
+  assert.equal(open.functionName, 'multicall'); assert.equal(open.value, 5n); assert.equal(open.address, v3.positions); assert.equal(open.label, 'Open the pool')
+  const [create, mint, refund] = open.args[0].map(decode)
+  assert.equal(create.functionName, 'createAndInitializePoolIfNecessary'); assert.equal(create.args[2], lp.FEE); assert.equal(create.args[3], 123n)
+  assert.equal(mint.functionName, 'mint'); assert.equal(refund.functionName, 'refundETH')
+  const m = mint.args[0]
+  assert.deepEqual([m.tickLower, m.tickUpper, m.fee, m.recipient], [lp.TICK_LOWER, lp.TICK_UPPER, lp.FEE, to])
+  assert.deepEqual(castFirst ? [m.amount0Desired, m.amount1Desired, m.amount0Min, m.amount1Min] : [m.amount1Desired, m.amount0Desired, m.amount1Min, m.amount0Min], [10n, 5n, 9n, 4n])
+  const add = actionCall(config, { kind: 'addLiquidity', positions: v3.positions, weth: v3.weth, castFirst, to, amountToken: 10n, amountEth: 5n })
+  assert.deepEqual(add.args[0].map(d => decode(d).functionName), ['mint', 'refundETH']) // an open pool is never re-priced
+  const out = actionCall(config, { kind: 'removeLiquidity', positions: v3.positions, castFirst, to, id: 7n, liquidity: 99n, minToken: 3n, minEth: 2n })
+  assert.equal(out.value, undefined)
+  const calls = out.args[0].map(decode)
+  assert.deepEqual(calls.map(c => c.functionName), ['decreaseLiquidity', 'collect', 'unwrapWETH9', 'sweepToken', 'burn'])
+  assert.equal(calls[1].args[0].recipient, '0x0000000000000000000000000000000000000000') // collected into the manager, then paid out
+  assert.deepEqual([calls[2].args[1], calls[3].args[0], calls[3].args[2], calls[4].args[0]], [to, config.token, to, 7n])
+  const feesOnly = actionCall(config, { kind: 'removeLiquidity', positions: v3.positions, castFirst, to, id: 7n, liquidity: 0n, minToken: 0n, minEth: 0n })
+  assert.equal(decode(feesOnly.args[0][0]).functionName, 'collect') // the manager rejects a zero decrease
+})

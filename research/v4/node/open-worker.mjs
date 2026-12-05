@@ -67,6 +67,9 @@ const abi = parseAbi([
   'function proveCertifiedSignature(uint256 day, address signingKey)',
   'function nodes(address) view returns (address operator, uint64 readyAt, uint64 startDay, uint64 endDay, uint208 weight, bool activated, bool slashed, bool withdrawn)',
   'function activateNode(address signingKey)',
+  'function pendingBond(address signingKey) view returns (uint256)',
+  'function pendingBondReadyAt(address signingKey) view returns (uint64)',
+  'function activateBond(address signingKey)',
   'event ReportAnnounced(uint256 indexed day, address indexed signer, Entry[] entries)',
 ])
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v)
@@ -377,10 +380,20 @@ export async function processDay({ client, account, distributor, dir, collect },
 
 // A registered key activates itself as soon as its 3-day join delay ends (anyone may call activateNode),
 // so the operator never has to catch the moment by hand. It counts from the next day (day 0 if before launch).
+// CAST the operator adds to a running key (addBond) is activated the same way once its own wait ends.
 async function activateSelf({ client, account, distributor }, now) {
   const registry = await client.readContract({ address: distributor, abi, functionName: 'registry' })
   const [operator, readyAt, , endDay, , activated] = await client.readContract({ address: registry, abi, functionName: 'nodes', args: [account.address] })
-  if (operator === zeroAddress || activated || endDay !== 2n ** 64n - 1n || now < readyAt) return
+  if (operator === zeroAddress || endDay !== 2n ** 64n - 1n) return
+  if (activated) {
+    // Registries deployed before addBond have no pendingBond: treat as nothing pending.
+    const pending = await client.readContract({ address: registry, abi, functionName: 'pendingBond', args: [account.address] }).catch(() => 0n)
+    if (pending === 0n || now < await client.readContract({ address: registry, abi, functionName: 'pendingBondReadyAt', args: [account.address] })) return
+    const hash = await client.writeContract({ address: registry, abi, functionName: 'activateBond', args: [account.address], account })
+    if ((await client.waitForTransactionReceipt({ hash })).status !== 'success') throw Error('activateBond reverted')
+    return console.log('node: added bond activated; it counts from the next day')
+  }
+  if (now < readyAt) return
   const hash = await client.writeContract({ address: registry, abi, functionName: 'activateNode', args: [account.address], account })
   if ((await client.waitForTransactionReceipt({ hash })).status !== 'success') throw Error('activateNode reverted')
   console.log('node: activated; it counts from the next day')

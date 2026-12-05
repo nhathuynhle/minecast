@@ -178,7 +178,11 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 86400 }, bundled, currentTime), /4 days/)
     assert.throws(() => prepareDeployment({ ...config, launchTime: config.launchTime + 3600 }, bundled, currentTime), /00:00 UTC/)
     const plan = prepareDeployment(config, bundled, currentTime)
-    for (const tx of plan.transactions) {
+    for (const [i, tx] of plan.transactions.entries()) {
+      if (i === plan.transactions.length - 1) { // the deploy script stops here until the deployment is checked
+        assert.equal((await verifyDeployment(c, plan, bundled, false)).finalized, false)
+        await assert.rejects(verifyDeployment(c, plan, bundled), /bootstrap admin/)
+      }
       const request = { account: admin, to: tx.to, data: tx.data, value: 0n, nonce: tx.nonce }
       const gas = await c.estimateGas(request)
       const hash = await c.sendTransaction({ ...request, gas: gas + gas / 5n })
@@ -187,6 +191,7 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     }
     const verified = await verifyDeployment(c, plan, bundled)
     assert.equal(verified.runtimeAndBindingsMatch, true); assert.equal(verified.enoughActiveBond, false)
+    await assert.rejects(verifyDeployment(c, plan, bundled, false), /bootstrap admin/)
     await assert.rejects(verifyDeployment(c, { ...plan, chainId: 8453 }, bundled), /chain ID/)
     await assert.rejects(verifyDeployment(c, { ...plan, devWallet: bob }, bundled), /dev wallet/)
     await assert.rejects(verifyDeployment(c, { ...plan, addresses: { ...plan.addresses, MineCastOpenDistributorV4: token.address } }, bundled), /runtime/)
@@ -226,6 +231,48 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     assert.equal(await read(registry, 'totalEscrowed'), 2n * minBond)
     assert.equal(await read(token, 'balanceOf', [registry.address]), 2n * minBond)
     assert.deepEqual(await read(registry, 'keysOf', [admin]), [keys[0].address, keys[1].address])
+    assert.equal(await read(registry, 'keyCount'), 2n); same(await read(registry, 'keyAt', [1n]), keys[1].address)
+  })
+
+  await scenario('one node grows: an addition waits the join delay, counts from the next day, never changes a past day', async () => {
+    const add = minBond / 2n
+    await send(token, 'approve', [registry.address, add], admin)
+    await denied(registry, 'addBond', [keys[0].address, add], alice, 'Unauthorized')
+    await denied(registry, 'addBond', [keys[0].address, 0n], admin, 'InvalidPhase')
+    await denied(registry, 'addBond', [keys[1].address, add], admin, 'Unauthorized') // not registered
+    await at(launch + DAY + 100n); await send(registry, 'addBond', [keys[0].address, add], admin)
+    assert.equal(await read(registry, 'pendingBond', [keys[0].address]), add)
+    assert.equal(await read(registry, 'totalEscrowed'), minBond + add)
+    await denied(registry, 'activateBond', [keys[0].address], outsider, 'InvalidPhase') // the 3-day wait applies
+    await at(await read(registry, 'pendingBondReadyAt', [keys[0].address]))
+    await send(registry, 'activateBond', [keys[0].address], outsider) // anyone may count it, from day 5
+    for (const [day, weight] of [[1n, minBond], [4n, minBond], [5n, minBond + add]]) {
+      assert.equal(await read(registry, 'weightAt', [keys[0].address, day]), weight)
+      assert.equal(await read(registry, 'totalWeightAt', [day]), weight)
+    }
+    assert.equal((await read(registry, 'nodes', [keys[0].address]))[4], minBond + add)
+    await denied(registry, 'activateBond', [keys[0].address], outsider, 'InvalidPhase') // nothing left to count
+    // An addition that never counted still returns with the escrow.
+    await send(token, 'approve', [registry.address, 1n], admin); await send(registry, 'addBond', [keys[0].address, 1n], admin)
+    await send(registry, 'requestExit', [keys[0].address], admin)
+    await denied(registry, 'activateBond', [keys[0].address], outsider, 'InvalidPhase')
+    await at(await read(registry, 'withdrawAt', [keys[0].address]))
+    const before = await read(token, 'balanceOf', [admin])
+    await send(registry, 'withdrawNode', [keys[0].address], admin)
+    assert.equal(await read(token, 'balanceOf', [admin]), before + minBond + add + 1n)
+    assert.equal(await read(registry, 'totalEscrowed'), 0n)
+  })
+
+  await scenario('a key rotation carries an addition that has not counted yet', async () => {
+    await send(token, 'approve', [registry.address, 5n], admin); await send(registry, 'addBond', [keys[0].address, 5n], admin)
+    await send(registry, 'rotateKey', [keys[0].address, keys[3].address], admin)
+    assert.equal(await read(registry, 'pendingBond', [keys[0].address]), 0n)
+    assert.equal(await read(registry, 'pendingBond', [keys[3].address]), 5n)
+    await at(await read(registry, 'pendingBondReadyAt', [keys[3].address]))
+    await send(registry, 'activateBond', [keys[3].address], outsider)
+    assert.equal((await read(registry, 'nodes', [keys[3].address]))[4], minBond + 5n)
+    assert.equal(await read(registry, 'weightAt', [keys[3].address, 0n]), minBond + 5n)
+    assert.equal(await read(registry, 'keyCount'), 2n); same(await read(registry, 'keyAt', [1n]), keys[3].address) // rotated-in keys are listed
   })
 
   await scenario('sessions are opened onchain: one per wallet per UTC day, reports bound to the exact list', async () => {
@@ -493,6 +540,14 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     const node = await read(registry, 'nodes', [keys[1].address])
     assert.equal(node[5], true); assert.equal(node[2], readyAt < launch ? 0n : (readyAt - launch) / DAY + 1n) // day 0 before launch, else the next day
     await runPass(ctx) // already active: no second transaction
+    // CAST the operator adds later is counted by the same worker once its own wait ends.
+    await send(token, 'approve', [registry.address, 7n], admin); await send(registry, 'addBond', [keys[1].address, 7n], admin)
+    const ready = await read(registry, 'pendingBondReadyAt', [keys[1].address])
+    await at(ready - 1n); await runPass(ctx)
+    assert.equal(await read(registry, 'pendingBond', [keys[1].address]), 7n)
+    await at(ready); await runPass(ctx)
+    assert.equal(await read(registry, 'pendingBond', [keys[1].address]), 0n)
+    assert.equal((await read(registry, 'nodes', [keys[1].address]))[4], minBond + 7n)
   })
 
   await scenario('audit F5: a node late for the 30-minute phase still commits while no one has revealed or signed', async () => {

@@ -82,8 +82,9 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
         <li>Get a Linux server with Node.js 22 and a Snapchain source: your own Snapchain node, or a hosted Snapchain API.</li>
         <li>Clone the MineCast repository on the server and create a new signing key for the node. Never use a wallet you hold funds in: this key only signs reports and pays gas, so send it a little ETH on Base.</li>
         <li>Put <code>V4_CHAIN_ID</code>, <code>V4_RPC_URL</code>, <code>V4_DISTRIBUTOR_ADDRESS</code>, <code>NODE_SIGNING_KEY</code>, <code>NODE_JOURNAL_DIR</code> and <code>SNAPCHAIN_URL</code> in a file only you can read. Run <code>research/v4/node/open-worker.mjs</code> with it from cron: every 10 minutes, and every minute from 00:00 to 01:59 UTC.</li>
-        <li>From the wallet that will operate the node, approve the node registry to take your bond on the TOKENCAST contract, then call <code>registerNode</code> with the signing key's address and the amount (1,000,000 TOKENCAST is 1000000 followed by 18 zeros), for example on the registry's Basescan page. To earn the ×5 node bonus, operate it from the wallet you mine with.</li>
+        <li>In this app, open the Network tab with the wallet that will operate the node and use Run a node: paste the signing key's address and bond at least 1,000,000 CAST. Your wallet asks for an exact approval first, then the registration. To earn the node bonus, operate it from the wallet you mine with.</li>
         <li>After 3 days the worker activates the key by itself. It counts from the next UTC day.</li>
+        <li>To make your node stronger, add CAST to it on the Network tab (Add to node bond). The addition counts after 3 days, from the next UTC day; the worker counts it by itself.</li>
       </ol>
       <ul>
         <li>More power: register another key with more bond and run a second worker with it.</li>
@@ -109,6 +110,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
 
     <Part id="token" title="Token">
       <p>TOKENCAST (ticker $CAST) has a lifetime maximum of 21,000,000,000 and a developer premine of 2,100,000. Burns lower the supply and never restore the mint limit.</p>
+      <p>Anyone can add CAST and ETH to the Uniswap v3 pool from the Token tab. Each deposit is a full-range position you own as an NFT; withdraw it any time with the fees it earned. Swaps pay 1% into the pool, and a moving price changes the mix of CAST and ETH you get back.</p>
     </Part>
   </article>
 }

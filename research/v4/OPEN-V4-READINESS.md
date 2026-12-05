@@ -92,7 +92,7 @@ Không có proxy/upgrade, emergency mint, chức năng đổi lịch phát hành
 
 Token cọc node tách khỏi stake DAO. Mỗi signing key đăng ký một lần, cọc ít nhất 1 triệu. Chủ ví nạp cọc là operator, signing key có thể khác ví giữ tiền; key ký dùng ECDSA, không phải ERC-1271 contract wallet. Cọc không tự cấp thưởng mining; operator vẫn cần phiên hợp lệ và quorum công nhận nodeWork.
 
-Gia nhập chờ 3 ngày (từ 2/12/2026; bản testnet đang chạy vẫn 7 ngày), sau đó ai cũng gọi `activateNode(key)`. Có hiệu lực từ ngày kế tiếp; trước launch thì hiệu lực ngày 0. Số cọc/key không sửa được; muốn thêm/đổi key thì tạo vị thế mới và chờ lại. Operator yêu cầu exit; mất quyền từ ngày kế tiếp, rút sau 30 ngày kể từ ranh giới exit. Không có ban tùy ý hoặc phạt chỉ vì offline.
+Gia nhập chờ 3 ngày (từ 2/12/2026; bản testnet đang chạy vẫn 7 ngày); từ 5/12/2026 operator nạp thêm vào key đang chạy được (`addBond`, cũng chờ 3 ngày rồi `activateBond`). Sau đó ai cũng gọi `activateNode(key)`. Có hiệu lực từ ngày kế tiếp; trước launch thì hiệu lực ngày 0. Số cọc/key không sửa được; muốn thêm/đổi key thì tạo vị thế mới và chờ lại. Operator yêu cầu exit; mất quyền từ ngày kế tiếp, rút sau 30 ngày kể từ ranh giới exit. Không có ban tùy ý hoặc phạt chỉ vì offline.
 
 Mẫu số là **toàn bộ cọc tại đầu ngày**, kể cả node offline. Quorum là `floor(2 * total / 3) + 1 wei cọc`. Chia một khoản thành nhiều node không tăng quyền. Ngưỡng toàn mạng 1 triệu cho phép founder đơn lẻ có 100% quyền chứng nhận. Nếu founder offline giữ ít nhất 1/3 tổng cọc, các node còn lại không đạt >2/3. Một node không thể yêu cầu xóa cọc offline của người khác. Không có tự động tiếp quản bởi top holder.
 

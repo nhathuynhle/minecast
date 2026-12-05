@@ -54,7 +54,7 @@ A rule change should start on the first day of a month at least 4 weeks after su
 - Each report window has two phases. A day's cohort closes at 00:00 UTC. For the first 30 minutes after the close, nodes may only commit to a hash of the report they built themselves. Afterwards they reveal it with `announceReport` and co-sign the earliest announcement that matches their own data within one follower tier.
 - The node bonus (×3 for the operator's own mining) is earned only by a key whose own commitment matched the certified report, so copying other nodes earns nothing. It is judged on facts fixed at the day's cutoff, so later evidence cannot void a certified day.
 - A key that signs two different reports for the same day loses its bond.
-- A node's voting power is its bond. An operator adds power only by bonding more tokens under another key.
+- A node's voting power is its bond. An operator may add tokens to a running key (`addBond`); like a new registration, the addition counts only after 3 days, from the following day, and a slashed key loses it too.
 - An operator may replace a signing key (`rotateKey`). The new key carries the same bond from the next day, without the join delay, and an equivocation proven against the old key still burns that bond.
 - A key that signs nothing for 14 report days, or joins none of the last 14 certified reports, can be removed by anyone. Its escrow is returned after the exit delay.
 - If a day still has no quorum one day after it closes while more than half of that day's bond signed one report, every key off that report is behind. A key behind on 3 days in a row is removed (escrow returned), so blocking the network takes more bond than the side being blocked.

@@ -479,7 +479,7 @@ function FarcasterMark({ className }: { className: string }) {
 
 function Mark() {
   return (
-    <img src="/tokencast-logo.png" alt="MineCast" width={44} height={44} className="size-11 shrink-0 rounded-lg object-cover" />
+    <img src="/minecast-logo.png" alt="MineCast" width={44} height={44} className="size-11 shrink-0 rounded-lg object-cover" />
   )
 }
 
@@ -999,7 +999,7 @@ function TokenPanel({
 
   return (
     <section className="rounded-2xl border border-gray-800 bg-[#141b26] p-5">
-      <h2 className="flex items-center gap-3 text-lg font-semibold text-white"><img src="/tokencast-logo.png" alt="" width={36} height={36} className="size-9 shrink-0 rounded-lg" />$TOKENCAST on Base</h2>
+      <h2 className="flex items-center gap-3 text-lg font-semibold text-white"><img src="/minecast-logo.png" alt="" width={36} height={36} className="size-9 shrink-0 rounded-lg" />$TOKENCAST on Base</h2>
       <p className="mt-2 text-sm text-gray-400">
         Proof of Cast on Base. One verified creator, one 24-hour session, zero pre-mine.
       </p>
