@@ -9,8 +9,8 @@
     "name": "MineCast",
     "iconUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
     "homeUrl": "https://minecast-beta.vercel.app",
-    "imageUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
-    "buttonTitle": "Mine $CAST",
+    "imageUrl": "https://minecast-beta.vercel.app/minecast-card.png",
+    "buttonTitle": "Cast to mine your token!",
     "splashImageUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
     "splashBackgroundColor": "#0b0f17",
     "requiredCapabilities": [
