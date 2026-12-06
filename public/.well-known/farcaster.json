@@ -1,17 +1,17 @@
 {
   "accountAssociation": {
     "header": "eyJmaWQiOjUyODgwMiwidHlwZSI6ImN1c3RvZHkiLCJrZXkiOiIweDMyM0U1YUVkMTM0YmQ4QzlEREZlZjEwODdkMThGM2Y2NGRBMzVlZjYifQ",
-    "payload": "eyJkb21haW4iOiJtaW5lY2FzdC1iZXRhLnZlcmNlbC5hcHAifQ",
-    "signature": "g7BXpGY3gHbF3F3QBBynIO6Vtc+ALR2rehss58FVmbEmfIFbEoHD0uJat22p8e9TQeSm+Ly1IdwFBn3YjsWKBhs="
+    "payload": "eyJkb21haW4iOiJtaW5lY2FzdGZjLnZlcmNlbC5hcHAifQ",
+    "signature": "lVO6yQ1YOsj9JKcyV+B9JrijkSDTs/L5Aoo/3a7d23ovj4u/Jfuv9nXr36nu8eaqOBbBw4kjMPoJ6yiT732O3Rw="
   },
   "frame": {
     "version": "1",
     "name": "MineCast",
-    "iconUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
-    "homeUrl": "https://minecast-beta.vercel.app",
-    "imageUrl": "https://minecast-beta.vercel.app/minecast-card.png",
+    "iconUrl": "https://minecastfc.vercel.app/minecast-logo.png",
+    "homeUrl": "https://minecastfc.vercel.app",
+    "imageUrl": "https://minecastfc.vercel.app/minecast-card.png",
     "buttonTitle": "Cast to mine your token!",
-    "splashImageUrl": "https://minecast-beta.vercel.app/minecast-logo.png",
+    "splashImageUrl": "https://minecastfc.vercel.app/minecast-logo.png",
     "splashBackgroundColor": "#0b0f17",
     "requiredCapabilities": [
       "actions.composeCast",

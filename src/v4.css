@@ -48,6 +48,8 @@
 .v4-addresses { display: grid; gap: .4rem; }
 .v4-addresses a { display: flex; gap: .6rem; border-bottom: 1px solid #353044; }
 .v4-addresses code { margin-left: auto; }
+.v4-footer { margin-top: 1.5rem; text-align: center; }
+.v4-footer a { color: inherit; text-decoration: underline; }
 .v4-nav { position: fixed; z-index: 20; bottom: 0; left: 50%; transform: translateX(-50%); width: min(100%, 46rem); display: grid; grid-template-columns: repeat(4, 1fr); background: #10141ff5; border-top: 1px solid #383043; padding: .6rem .5rem max(.6rem, env(safe-area-inset-bottom)); backdrop-filter: blur(12px); }
 .v4-nav button { min-height: 50px; display: flex; flex-direction: column; gap: .3rem; justify-content: center; align-items: center; font-size: .75rem; color: #a4a0b3; }
 .v4-nav button > svg { width: 21px; height: 21px; }

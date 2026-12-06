@@ -4,7 +4,8 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const FARCASTER_DOMAIN = "minecast-beta.vercel.app";
+// The first domain is the current one; the old domain stays accepted for links already shared.
+const FARCASTER_DOMAINS = ["minecastfc.vercel.app", "minecast-beta.vercel.app"];
 const FARCASTER_AUTH_ORIGIN = "https://auth.farcaster.xyz";
 const FARCASTER_JWKS = createRemoteJWKSet(
   new URL(`${FARCASTER_AUTH_ORIGIN}/.well-known/jwks.json`),
@@ -71,7 +72,7 @@ export async function requireFarcasterUser(request: Request): Promise<number> {
     // Farcaster's public JWKS without exposing the token to another service.
     const { payload } = await jwtVerify(token, FARCASTER_JWKS, {
       issuer: FARCASTER_AUTH_ORIGIN,
-      audience: FARCASTER_DOMAIN,
+      audience: FARCASTER_DOMAINS,
     });
     const fid = Number(payload.sub);
     if (!Number.isSafeInteger(fid) || fid < 1) throw new Error("Invalid Farcaster FID.");
@@ -197,7 +198,7 @@ type ClaimWalletLogin = {
 function claimLoginMessage(fid: number, wallet: `0x${string}`, expiresAt: number, nonce: string): string {
   return [
     "MineCast Withdrawal Login",
-    `Domain: ${FARCASTER_DOMAIN}`,
+    `Domain: ${FARCASTER_DOMAINS[0]}`,
     `Farcaster FID: ${fid}`,
     `Wallet: ${wallet}`,
     `Nonce: ${nonce}`,

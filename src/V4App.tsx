@@ -478,6 +478,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
         </Card>}
       </>}
     </main>}
+    <footer className="v4-muted v4-footer">Contact: <a href="mailto:minecastxyz@gmail.com">minecastxyz@gmail.com</a></footer>
     <nav className="v4-nav" aria-label="Main navigation">{[["mine", "Mine", FarcasterIcon], ["network", "Network", Radio], ["token", "Token", Layers], ["dao", "DAO", Vote]].map(([key, label, Icon]) => {
       const Glyph = Icon as typeof FarcasterIcon
       return <button key={String(key)} type="button" aria-current={!guide && tab === key ? "page" : undefined} onClick={() => { setTab(String(key)); setGuide(null); window.scrollTo(0, 0) }}><Glyph /><span>{String(label)}</span></button>

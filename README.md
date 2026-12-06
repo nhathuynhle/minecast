@@ -37,12 +37,12 @@ The mining UI can be previewed without a contract, but its browser `localStorage
 2. Copy `.env.example` to `.env.local` for local development, and set the same public contract address/network in Vercel.
 3. Set `TOKENCAST_CONTRACT_ADDRESS`, `TOKENCAST_CHAIN_ID`, and `SIGNER_PRIVATE_KEY` only as Vercel server variables. `SIGNER_PRIVATE_KEY` must be the 32-byte private key whose address equals the contract's `signServer` (not the public wallet address); never expose it with a `VITE_` prefix.
 4. Create the Supabase schema by running [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor, then configure `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` as Vercel server variables.
-5. Configure `NEYNAR_API_KEY`. The API verifies Quick Auth JWTs against the signed production domain `minecast-beta.vercel.app`, verifies the cast's author via Neynar, enforces one active session per FID, and settles sessions atomically.
+5. Configure `NEYNAR_API_KEY`. The API verifies Quick Auth JWTs against the signed production domain `minecastfc.vercel.app`, verifies the cast's author via Neynar, enforces one active session per FID, and settles sessions atomically.
 6. Keep `localStorage`, a browser-submitted amount, and a typed handle out of eligibility decisions. They are UI convenience only, never claim proof.
 
 ## Private operations dashboard
 
-The Mini App never exposes operational controls. The separate, no-index operations page is at `https://minecast-beta.vercel.app/ops.html`. It uses a time-limited wallet signature, not an onchain transaction, to access the protected server ledger.
+The Mini App never exposes operational controls. The separate, no-index operations page is at `https://minecastfc.vercel.app/ops.html`. It uses a time-limited wallet signature, not an onchain transaction, to access the protected server ledger.
 
 - `MINECAST_ADMIN_WALLETS` (optional): comma-separated operator wallets. The current deployer wallet `0x40537Ce355e3440d9d9855667Aa7546AB17Ce252` is used as the safe default.
 - `MINECAST_ADMIN_FIDS` (optional): retains the existing Farcaster-admin API path for internal tooling; it is not shown in the Mini App.
@@ -50,7 +50,7 @@ The Mini App never exposes operational controls. The separate, no-index operatio
 
 ## Farcaster Mini App registration
 
-The app exposes its manifest at `https://minecast-beta.vercel.app/.well-known/farcaster.json`. The account association is public cryptographic metadata, so it is served as a static JSON file at `public/.well-known/farcaster.json`. Generate it in the Farcaster developer portal for the exact domain `minecast-beta.vercel.app` (no `https://`, no trailing slash), then replace the `header`, `payload`, and `signature` values in that file and redeploy.
+The app exposes its manifest at `https://minecastfc.vercel.app/.well-known/farcaster.json`. The account association is public cryptographic metadata, so it is served as a static JSON file at `public/.well-known/farcaster.json`. Generate it in the Farcaster developer portal for the exact domain `minecastfc.vercel.app` (no `https://`, no trailing slash), then replace the `header`, `payload`, and `signature` values in that file and redeploy.
 
 If the production domain changes later, regenerate the association for the new exact domain and update the manifest plus the launch metadata in `index.html`.
 
