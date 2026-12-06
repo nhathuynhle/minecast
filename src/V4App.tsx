@@ -6,7 +6,7 @@ import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProv
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
 import { amountsOf, quoteEth, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
-import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
+import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, readClaimable, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
 import { useLiveStats } from "./lib/v4/use-live-stats"
@@ -71,7 +71,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [govError, setGovError] = useState("")
   const [sessions, setSessions] = useState<V4Session[]>([])
   const [eligible, setEligible] = useState(false)
-  const [ready, setReady] = useState<bigint[]>([]) // earlier days this wallet can claim now
+  const [ready, setReady] = useState<{ day: bigint; amount: bigint }[]>([]) // earlier rewards this wallet can claim now
   const [sessionMessage, setSessionMessage] = useState("")
   const [dayInput, setDayInput] = useState("")
   const [epochInput, setEpochInput] = useState("")
@@ -151,11 +151,11 @@ function ConnectedV4({ config }: { config: V4Config }) {
           canCast = body.eligible === true; reason = body.reason
         } catch (e) { rows = sessionsRef.current; intakeError = friendlyV4Error(e); reason = "Session verification is temporarily unavailable." }
       }
-      const selectedDay = /^\d{1,8}$/.test(dayInput) ? BigInt(dayInput) : rows.length ? BigInt(rows[0].day) : n.day
+      const selectedDay = /^\d{1,8}$/.test(dayInput) ? BigInt(dayInput) : n.day // the card shows today; earlier rewards sit in Ready to claim
       const selectedEpoch = /^\d{1,8}$/.test(epochInput) ? BigInt(epochInput) : (n.timestamp > n.launch + 30n * DAY ? (n.timestamp - n.launch) / (30n * DAY) - 1n : 0n)
       const month = validMonth(monthInput) ? BigInt(monthInput) : monthAt(n.timestamp)
       const [d, st, gov, claimable] = await Promise.all([readV4Day(client, config, n, selectedDay, account), readV4Stake(client, config, n, selectedEpoch, account), readV4Dao(client, config, n, month, account),
-        account ? claimableDays(client, config, n, account).catch(() => []) : []])
+        account ? readClaimable(client, config, n, account).catch(() => []) : []])
       if (current !== sequence.current) return
       sessionsRef.current = rows
       setNetwork(n); setDayData(d); setStake(st); setDao(gov); setSessions(rows); setEligible(canCast); setReady(claimable)
@@ -183,6 +183,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const session = sessions.find(s => BigInt(s.day) === dayData?.day)
   const castToday = network ? sessions.find(s => BigInt(s.day) === network.day) : undefined
   const phase = dayData ? miningPhase(dayData, timestamp, session) : null
+  const claimTotal = ready.reduce((sum, r) => sum + r.amount, 0n)
   const live = useLiveStats(config, tab === "mine" ? dayData?.day : undefined)
   const statsFresh = live.receivedAt > 0 && clock - live.receivedAt < 45000 && !live.unavailable
   const deadline = dayData && phase ? phaseDeadline(dayData, phase, session) : 0n
@@ -314,11 +315,11 @@ function ConnectedV4({ config }: { config: V4Config }) {
       {tab === "mine" && <>
         <Card title="Mining session" help={() => setGuide("mining")}><div className="v4-row"><span className="v4-muted">{identity ? `@${identity.username}` : "Open in Farcaster to cast"}</span><span className="mc-era">Day {String(dayData?.day ?? network.day)}</span></div>
           {timestamp < network.launch ? <div className="v4-countdown"><FarcasterIcon /><strong>{countdown(network.launch, timestamp)}</strong><span>Until launch</span></div>
-            : <div className="v4-countdown"><FarcasterIcon /><strong>{deadline ? countdown(deadline, timestamp) : phase === "claimed" ? "Claimed" : !session && !dayData?.certifiedAt ? countdown(network.launch + (network.day + 1n) * DAY, timestamp) : "—"}</strong><span>{!session && !dayData?.certifiedAt ? "Until today's cohort closes" : phase ? labels[phase] : "Choose a mining day"}</span></div>}
+            : <div className="v4-countdown"><FarcasterIcon />{!session && dayData?.day === network.day
+              ? <><strong>Not mining</strong><span>Cast below to mine today · closes in {countdown(network.launch + (network.day + 1n) * DAY, timestamp)}</span></>
+              : <><strong>{deadline ? countdown(deadline, timestamp) : phase === "claimed" ? "Claimed" : "—"}</strong><span>{phase ? labels[phase] : "Choose a mining day"}</span></>}</div>}
           {session && account && session.wallet_address.toLowerCase() !== account.toLowerCase() && <p className="v4-muted">This session pays {short(session.wallet_address)}. Connect that wallet to claim its reward.</p>}
           {phase === "claimable" && dayData && <><div className="v4-reward">{tokens(dayData.amount)} <small>CAST</small></div><Button disabled={locked} onClick={() => void transact({ kind: "claim", day: dayData.day })}><ArrowDownToLine size={18} />Claim reward</Button><p className="v4-muted">Claim by {date(dayData.claimEnd)}</p></>}
-          {ready.some(day => day !== dayData?.day) && <><p className="v4-muted">Earlier rewards ready: day {ready.join(", ")}</p>
-            <Button secondary disabled={locked} onClick={() => void transact({ kind: "claimMany", days: ready })}><ArrowDownToLine size={18} />Claim earlier rewards</Button></>}
           {phase === "unconfirmed" && session && <><p className="v4-muted">Your cast is recorded, but nodes only count a session opened onchain. Open it within 30 minutes of posting.</p><Button disabled={locked || busy} onClick={() => void postCast(true, session.cast_hash)}>Start session onchain</Button></>}
           {phase === "claimed" && dayData && <p className="v4-success">{tokens(dayData.amount)} CAST claimed onchain.</p>}
           {phase === "activate" && dayData && (dayData.amount > 0n // the first claim opens the day's claim window
@@ -329,6 +330,9 @@ function ConnectedV4({ config }: { config: V4Config }) {
             <span className="v4-muted">{network.totalBond < 10n ** 24n ? "Trial day, no reward" : "Likes and recasts from accounts 30+ days old count until 00:00 UTC"}</span>
           </div>}
           <dl className="v4-stats"><Stat label={`Pool · day ${String(dayData?.day ?? network.day)}`}>{tokens(dayData?.pool ?? network.pool, 0)}</Stat><Stat label="Your daily cap">{tokens((dayData?.pool ?? network.pool) * BigInt(5 + network.boostLevel) / 500n, 0)}</Stat></dl>
+          {account && <><dl className="v4-stats"><Stat label="Ready to claim">{tokens(claimTotal)} CAST</Stat><Stat label="From days">{ready.length ? ready.map(r => String(r.day)).join(", ") : "—"}</Stat></dl>
+            {ready.length > 0 && <Button disabled={locked} onClick={() => void transact(ready.length === 1 ? { kind: "claim", day: ready[0].day } : { kind: "claimMany", days: ready.map(r => r.day) })}>
+              <ArrowDownToLine size={18} />Claim {tokens(claimTotal)} CAST</Button>}</>}
           <div className="v4-live" data-testid="live-mining-stats"><dl className="v4-stats"><Stat label="Active miners">{live.data ? live.data.activeMiners.toLocaleString("en-US") : "—"}</Stat><Stat label="Miners in this cohort">{live.data ? live.data.cohortMiners.toLocaleString("en-US") : "—"}</Stat></dl>
             <p className="v4-muted">{live.data ? `${statsFresh ? "Updated" : "Last known"} ${new Date(live.data.observedAt).toLocaleTimeString()}` : live.unavailable ? "Live counts unavailable" : "Loading live counts…"}</p>
           </div>

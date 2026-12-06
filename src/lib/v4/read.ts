@@ -79,6 +79,27 @@ export async function claimableDays(client: PublicClient, config: V4Config, netw
   return days.filter((_, i) => (rows[i][0].claimEnd > network.timestamp || (unopened && rows[i][0].claimEnd === 0n)) && rows[i][1][1] > 0n && !rows[i][1][2]).reverse()
 }
 
+/** Rewards `account` can claim right now: open claim windows, plus reviewed days whose window the claim itself opens. */
+export async function readClaimable(client: PublicClient, config: V4Config, network: V4Network, account: Address) {
+  const blockNumber = network.blockNumber, at = { address: config.distributor, abi: distributorAbi, blockNumber } as const
+  const days = Array.from({ length: 17 }, (_, i) => network.day - 1n - BigInt(i)).filter(day => day >= 0n)
+  const [reviewPeriod, resultWindow, rows] = await Promise.all([
+    client.readContract({ ...at, functionName: "REVIEW_PERIOD" }), client.readContract({ ...at, functionName: "RESULT_WINDOW" }),
+    Promise.all(days.map(day => Promise.all([client.readContract({ ...at, functionName: "dayInfo", args: [day] }),
+      client.readContract({ ...at, functionName: "allocations", args: [day, account] })])))])
+  const ready = await Promise.all(days.map(async (day, i) => {
+    const [info, [, amount, claimed]] = rows[i]
+    if (amount === 0n || claimed) return null
+    if (info.claimEnd > 0n) return info.claimEnd > network.timestamp ? { day, amount } : null
+    // The same checks the contract makes before a claim may open the day.
+    if (info.contested || info.published !== info.report.leafCount || info.observedWeight !== info.report.totalWeight
+      || info.observedAllocation !== info.report.allocated || network.timestamp >= network.launch + (day + 1n) * DAY + resultWindow) return null
+    const [, certifiedAt] = await client.readContract({ ...at, functionName: "certificate", args: [info.digest] })
+    return certifiedAt > 0n && network.timestamp >= certifiedAt + reviewPeriod ? { day, amount } : null
+  }))
+  return ready.filter(r => r !== null).reverse()
+}
+
 export async function readV4Stake(client: PublicClient, config: V4Config, network: V4Network, epoch: bigint, account?: Address) {
   const blockNumber = network.blockNumber, who = account ?? zeroAddress
   const [balance, lockedUntil, votingPower, nextEpoch, reward, collected] = await Promise.all([

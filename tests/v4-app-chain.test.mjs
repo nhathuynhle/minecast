@@ -127,10 +127,12 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
     assert.equal(miningPhase(d, n.timestamp), 'activate'); assert.equal(d.amount, first.amounts[0])
     assert.deepEqual(await readApp.claimableDays(c, config, n, miner), []) // claimMany needs opened days
     assert.deepEqual(await readApp.claimableDays(c, config, n, miner, true), [0n]) // the session transaction opens them
+    assert.deepEqual(await readApp.readClaimable(c, config, n, miner), [{ day: 0n, amount: first.amounts[0] }]) // reviewed: a claim opens it
     const r = await action({ kind: 'claim', day: 0n })
     assert.ok(r.pending.some(x => x?.hash)); assert.equal(r.pending.at(-1), null)
     n = await network(); d = await readApp.readV4Day(c, config, n, 0n, miner)
     assert.equal(n.balance, first.amounts[0]); assert.equal(miningPhase(d, n.timestamp), 'claimed')
+    assert.deepEqual(await readApp.readClaimable(c, config, n, miner), [])
     await action({ kind: 'claim', day: 0n }, 'error')
   })
   const amount = parseEther('400000') // also covers a third of the February mining for the March airdrop
