@@ -422,8 +422,9 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     const r = await report(); await certify(r) // certified and published, claims not opened yet
     await c.setBalance({ address: keys[1].address, value: parseEther('10') }) // any funded key keeps the protocol moving
     // Public Base RPCs refuse eth_getLogs over 200 blocks: the keeper must never ask for more.
-    const limited = Object.assign(Object.create(c), { getContractEvents: args => {
-      assert.ok(args.toBlock - args.fromBlock < 200n, 'log range over 200 blocks'); return c.getContractEvents(args) } })
+    // This registry lists its keys, so the keeper needs no logs or historical state, which public RPCs ration.
+    const limited = Object.assign(Object.create(c), { getContractEvents: () => assert.fail('keeper read logs'),
+      getCode: () => assert.fail('keeper read historical code') })
     const ctx = { client: limited, account: keys[1], distributor: mining.address, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'minecast-keeper-')) }
     assert.deepEqual(await keep(ctx, launch, await now()), []) // still under review: nothing is due
     await at(await now() + REVIEW)
@@ -437,6 +438,11 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     await at(await now() + 7n * DAY) // nobody voted: the burn round settles as rejected
     assert.deepEqual(await keep(ctx, launch, await now()), ['settle(203002)'])
     assert.deepEqual(await keep(ctx, launch, await now()), []) // idempotent
+    // An older registry without keyCount: the keeper falls back to Activated logs, under 200 blocks a call.
+    const legacy = Object.assign(Object.create(c), {
+      readContract: args => args.functionName === 'keyCount' ? Promise.reject(Error('no keyCount')) : c.readContract(args),
+      getContractEvents: args => { assert.ok(args.toBlock - args.fromBlock < 200n, 'log range over 200 blocks'); return c.getContractEvents(args) } })
+    assert.deepEqual(await keep({ ...ctx, client: legacy, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'minecast-keeper-')) }, launch, await now()), [])
   })
 
   await scenario('H-1: an early hostile announcement within tolerance cannot capture honest nodes', async () => {

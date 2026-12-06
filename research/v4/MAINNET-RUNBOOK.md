@@ -63,14 +63,14 @@ node --input-type=module -e "import {generatePrivateKey,privateKeyToAccount} fro
 Lệnh chỉ in **địa chỉ ký**, khoá nằm trong `~/node-mainnet.env` (quyền 600) và không hiện ra. Ghi địa chỉ đó lại cho bước 6. Rồi:
 
 ```bash
-printf '%s\n' V4_CHAIN_ID=8453 V4_RPC_URL=https://mainnet.base.org NODE_JOURNAL_DIR=/home/minecast/journal-mainnet >> ~/node-mainnet.env
+printf '%s\n' V4_CHAIN_ID=8453 V4_RPC_URL=https://base-rpc.publicnode.com NODE_JOURNAL_DIR=/home/minecast/journal-mainnet >> ~/node-mainnet.env
 printf 'V4_DISTRIBUTOR_ADDRESS=%s\n' 0xĐịaChỉDistributor >> ~/node-mainnet.env
 grep -E '^SNAPCHAIN_(URL|API_KEY)=' ~/node.env >> ~/node-mainnet.env
 mkdir -p ~/journal-mainnet
 node --env-file=/home/minecast/node-mainnet.env research/v4/node/open-worker.mjs
 ```
 
-Thay `0xĐịaChỉDistributor` bằng `V4_DISTRIBUTOR_ADDRESS` ở khối Worker. Trước khi đăng ký node, lần chạy tay không in gì và thoát êm (đã thử trên chain local: sau đăng ký + 3 ngày, worker tự kích hoạt node từ ngày 0). Thêm vào `crontab -e` (đổi `/usr/bin/node` nếu `which node` ra đường khác):
+Thay `0xĐịaChỉDistributor` bằng `V4_DISTRIBUTOR_ADDRESS` ở khối Worker. Worker dùng RPC publicnode thay vì `mainnet.base.org`: ngày 6/12 `mainnet.base.org` trả "request limit reached" cho eth_getLogs, làm worker báo `keeper: RPC Request failed`. Về lâu dài nên dùng RPC riêng có key. Trước khi đăng ký node, lần chạy tay không in gì và thoát êm (đã thử trên chain local: sau đăng ký + 3 ngày, worker tự kích hoạt node từ ngày 0). Thêm vào `crontab -e` (đổi `/usr/bin/node` nếu `which node` ra đường khác):
 
 ```
 */10 * * * * cd /home/minecast/minecast && flock -n /tmp/minecast-mainnet.lock /usr/bin/node --env-file=/home/minecast/node-mainnet.env research/v4/node/open-worker.mjs >> /home/minecast/worker-mainnet.log 2>&1

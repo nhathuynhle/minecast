@@ -3,7 +3,7 @@
 // decide whether it is due, and a call that would revert is simply not sent. Gas comes from the node key.
 //   closing months, opening and settling the monthly DAO vote, releasing expired airdrops,
 //   finalizing and sweeping staking epochs, opening claims for days certified by other nodes,
-//   ejecting keys that went silent (found from registry Activated logs, scanned incrementally),
+//   ejecting keys that went silent (listed by the registry, or on older registries found from Activated logs),
 //   and proving keys "behind" on stalled days whose leading report this node signed (3 in a row eject them).
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,6 +28,8 @@ const abi = parseAbi([
   'struct Report { uint256 day; bytes32 root; uint256 totalWeight; uint256 allocated; uint256 leafCount; bytes32 sourceHash; }',
   'function proveBehind(uint256 day, address signingKey, Report leader)',
   'event Activated(address indexed signingKey, uint256 indexed startDay, uint256 weight)',
+  'function keyCount() view returns (uint256)',
+  'function keyAt(uint256 index) view returns (address)',
 ])
 
 /** First second of the UTC month `back` months before the one holding `now`, and its yyyymm id. */
@@ -63,6 +65,16 @@ async function activatedKeys(client, registry, dir, head) {
   return [...keys]
 }
 
+/** Every registered key. The registry lists them with plain calls any RPC serves; an older registry without
+ *  keyCount falls back to the log scan, which needs eth_getLogs and, on a fresh journal, historical state. */
+async function nodeKeys(client, registry, dir) {
+  try {
+    const count = await client.readContract({ address: registry, abi, functionName: 'keyCount' })
+    return await Promise.all(Array.from({ length: Number(count) }, (_, i) =>
+      client.readContract({ address: registry, abi, functionName: 'keyAt', args: [BigInt(i)] })))
+  } catch { return activatedKeys(client, registry, dir, await client.getBlockNumber()) }
+}
+
 export async function keep({ client, account, distributor, dir }, launchTime, now) {
   const done = []
   async function attempt(address, functionName, args = []) {
@@ -89,7 +101,7 @@ export async function keep({ client, account, distributor, dir }, launchTime, no
   await attempt(staking, 'finalizeEpoch', [await read(staking, 'nextEpochToFinalize')])
   const epoch = await read(staking, 'currentEpoch')
   for (const back of [5n, 4n]) if (epoch >= back) await attempt(staking, 'sweepUnclaimed', [epoch - back])
-  const keys = await activatedKeys(client, registry, dir, await client.getBlockNumber())
+  const keys = await nodeKeys(client, registry, dir)
   for (const key of keys) await attempt(registry, 'ejectInactive', [key])
   // A day still without quorum a day after its close: if the report this node signed carries over half of the
   // bond, every key off it is behind. Days go in order, since only consecutive days build an ejection.
