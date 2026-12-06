@@ -243,7 +243,7 @@ export function generateInviteCode(handle: string): string {
   return code
 }
 
-export function inviteUrl(handle: string, baseUrl: string = "https://minecastfc.vercel.app"): string {
+export function inviteUrl(handle: string, baseUrl: string = "https://minecastfc.xyz"): string {
   const code = generateInviteCode(handle)
   if (!code) return baseUrl
   return `${baseUrl}?ref=${handle}&code=${code}`

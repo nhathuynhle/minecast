@@ -5,7 +5,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 // The first domain is the current one; the old domain stays accepted for links already shared.
-const FARCASTER_DOMAINS = ["minecastfc.vercel.app", "minecast-beta.vercel.app"];
+const FARCASTER_DOMAINS = ["minecastfc.xyz", "minecastfc.vercel.app", "minecast-beta.vercel.app"];
 const FARCASTER_AUTH_ORIGIN = "https://auth.farcaster.xyz";
 const FARCASTER_JWKS = createRemoteJWKSet(
   new URL(`${FARCASTER_AUTH_ORIGIN}/.well-known/jwks.json`),
