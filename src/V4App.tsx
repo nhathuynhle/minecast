@@ -5,7 +5,7 @@ import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, A
 import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
-import { amountsOf, quoteEth, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
+import { amountsOf, quoteEth, readV4Pool, sqrtPriceFor, withSlippage, LIQUIDITY_PUBLIC, type V4Pool } from "./lib/v4/liquidity"
 import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, readClaimable, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
@@ -396,7 +396,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
         <Card title="TOKENCAST ($CAST)" help={() => setGuide("token")}><div className="v4-reward">{account ? tokens(network.balance) : "—"} <small>in your wallet</small></div>
           <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">2,100,000</Stat></dl>
           <a href={`${explorer}/token/${config.token}${account ? `?a=${account}` : ""}`} target="_blank" rel="noreferrer">View token on explorer <ExternalLink size={14} /></a></Card>
-        {pool && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
+        {pool && (LIQUIDITY_PUBLIC || account?.toLowerCase() === pool.devWallet.toLowerCase()) && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
           <dl className="v4-stats"><Stat label="Pool CAST">{tokens(pool.poolToken, 0)}</Stat><Stat label="Pool ETH">{tokens(pool.poolEth, 4)}</Stat>
             <Stat label="ETH per 1M CAST">{tokens(quoteEth(10n ** 24n, pool), 6)}</Stat>
             <Stat label="Your share">{pool.liquidity > 0n ? (Number(pool.mine.reduce((sum, m) => sum + m.liquidity, 0n) * 100000n / pool.liquidity) / 1000).toFixed(3) : "0"}%</Stat></dl>

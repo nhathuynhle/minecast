@@ -8,6 +8,8 @@ export const UNISWAP_V3: Partial<Record<number, { factory: Address; positions: A
   84532: { factory: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24", positions: "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2", weth: "0x4200000000000000000000000000000000000006" },
 }
 /** One pool: the 1% fee tier (tick spacing 200) and the full price range, so a position needs no upkeep. */
+/** shortcut: while false, only the token's dev wallet sees the liquidity card; set true to open it to everyone. */
+export const LIQUIDITY_PUBLIC = false
 export const FEE = 10_000
 export const TICK_LOWER = -887_200
 export const TICK_UPPER = 887_200
@@ -37,7 +39,7 @@ const poolAbi = parseAbi([
 export type V4Position = { id: bigint; liquidity: bigint; token: bigint; eth: bigint }
 /** castFirst: CAST sorts before WETH, so it is the pool's token0. sqrtPriceX96 is 0 until the pool exists. */
 export type V4Pool = { positions: Address; weth: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; liquidity: bigint
-  poolToken: bigint; poolEth: bigint; mine: V4Position[] }
+  poolToken: bigint; poolEth: bigint; mine: V4Position[]; devWallet: Address }
 
 export const withSlippage = (amount: bigint) => amount * 99n / 100n // 1% below, so a moving price cannot fill far off
 
@@ -68,8 +70,10 @@ function sqrt(value: bigint) {
 export async function readV4Pool(client: PublicClient, config: V4Config, account?: Address, v3 = UNISWAP_V3[config.chainId]): Promise<V4Pool | null> {
   if (!v3) return null
   const castFirst = config.token.toLowerCase() < v3.weth.toLowerCase()
-  const poolAddress = await client.readContract({ address: v3.factory, abi: factoryAbi, functionName: "getPool", args: [config.token, v3.weth, FEE] })
-  const empty = { positions: v3.positions, weth: v3.weth, castFirst, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
+  const [poolAddress, devWallet] = await Promise.all([
+    client.readContract({ address: v3.factory, abi: factoryAbi, functionName: "getPool", args: [config.token, v3.weth, FEE] }),
+    client.readContract({ address: config.token, abi: tokenAbi, functionName: "devWallet" }) as Promise<Address>])
+  const empty = { positions: v3.positions, weth: v3.weth, castFirst, devWallet, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
   if (poolAddress === zeroAddress) return empty
   const balance = (token: Address) => client.readContract({ address: token, abi: tokenAbi, functionName: "balanceOf", args: [poolAddress] }) as Promise<bigint>
   const [[sqrtPriceX96], liquidity, poolToken, poolEth] = await Promise.all([
