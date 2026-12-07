@@ -394,7 +394,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
       </>}
       {tab === "token" && <>
         <Card title="TOKENCAST ($CAST)" help={() => setGuide("token")}><div className="v4-reward">{account ? tokens(network.balance) : "—"} <small>in your wallet</small></div>
-          <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">2,100,000</Stat></dl>
+          <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">21,000,000</Stat></dl>
           <a href={`${explorer}/token/${config.token}${account ? `?a=${account}` : ""}`} target="_blank" rel="noreferrer">View token on explorer <ExternalLink size={14} /></a></Card>
         {pool && (LIQUIDITY_PUBLIC || account?.toLowerCase() === pool.devWallet.toLowerCase()) && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
           <dl className="v4-stats"><Stat label="Pool CAST">{tokens(pool.poolToken, 0)}</Stat><Stat label="Pool ETH">{tokens(pool.poolEth, 4)}</Stat>
