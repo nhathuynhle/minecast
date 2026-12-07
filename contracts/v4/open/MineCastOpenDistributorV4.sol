@@ -28,7 +28,7 @@ contract MineCastOpenDistributorV4 is EIP712, ReentrancyGuard {
     uint256 public constant CLAIM_WINDOW = 7 days;
     uint256 public constant MAX_MINER_BPS = 100; // base per-wallet daily cap; boost level L raises it by 1 + 0.2L
     uint256 public constant MAX_BATCH = 100;
-    bytes32 public constant POLICY_HASH = keccak256("MineCast.OpenV4.Quorum.10:premine2100000:decay50bps:cap100bps:floor10000:followers1-10x-engagement0-10-sqrt-reactors30d-at-close:node3x-prevday-own-commit-fixed-at-cutoff:invite+0.1-max10-in-cap100-fid-once-f100:surplus5-95:onchain-sessions:claim7d:boost-burn-L1-9-x0.2-1M-each-cap*(1+0.2L)-ceil200:followers-weekly-mon-link7d-account30d:utc-day-sessions:commit30m-salted-open-until-reveal:review1h:cast30m-one-day:dupe-text-earliest");
+    bytes32 public constant POLICY_HASH = keccak256("MineCast.OpenV4.Quorum.10:premine21000000:decay50bps:cap100bps:floor10000:followers1-10x-engagement0-10-sqrt-reactors30d-at-close:node3x-prevday-own-commit-fixed-at-cutoff:invite+0.1-max10-in-cap100-fid-once-f100:surplus5-95:onchain-sessions:claim7d:boost-burn-L1-9-x0.2-1M-each-cap*(1+0.2L)-ceil200:followers-weekly-mon-link7d-account30d:utc-day-sessions:commit30m-salted-open-until-reveal:review1h:cast30m-one-day:dupe-text-earliest");
     bytes32 public constant REPORT_TYPEHASH = keccak256("DailyReport(uint256 day,bytes32 root,uint256 totalWeight,uint256 allocated,uint256 leafCount,bytes32 sourceHash,bytes32 policyHash)");
 
     struct Report {

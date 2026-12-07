@@ -3,8 +3,8 @@
 //   $env:V4_RPC_URL = "https://mainnet.base.org"        # or https://sepolia.base.org
 //   $env:DEPLOYER_KEYSTORE = "C:\minecast-keys\mainnet-deployer.json"   # encrypted key (research/v4/keystore.mjs); asks its password
 //   # or $env:DEPLOYER_PRIVATE_KEY = "0x..."  # plain key, Base Sepolia only
-//   $env:V4_DEV_WALLET = "0x..."     # receives the 2.1M premine and bonds the first node (testnet default: the deployer)
-//   $env:V4_LAUNCH_TIME = "1796947200"  # a 00:00 UTC unix time; mainnet: required, at least 4 days ahead
+//   $env:V4_DEV_WALLET = "0x..."     # receives the 21M premine and bonds the first node (testnet default: the deployer)
+//   $env:V4_LAUNCH_TIME = "1796947200"  # a 00:00 UTC unix time; mainnet: required, at least 3 days and 1 hour ahead
 //   $env:NODE_SIGNING_ADDRESS = "0x..." # only when the dev wallet is the deployer: finalize then bonds this worker key
 //   node research/v4/deploy-open.mjs            # 1. deploy the 7 contracts and stop; rerun to resume after a failure
 //   node research/v4/verify-open-deployment.mjs research/v4/build.local/deployment-plan-8453.json before-finalize
@@ -99,7 +99,7 @@ const plan = resume ? old : prepareDeployment({ chainId: chain.id, deployer: acc
 if (plan.launchTime - now < 1800) throw Error('Launch is under 30 minutes away; set V4_LAUNCH_TIME to a later 00:00 UTC')
 console.log(`${resume ? 'Resuming' : 'New'} deployment on ${chain.name}: deployer ${account.address} (${formatEther(await client.getBalance({ address: account.address }))} ETH)`
   + `, dev wallet ${plan.devWallet}, launch ${new Date(plan.launchTime * 1000).toISOString()}`)
-await confirm(`Deploy the 7 MineCast contracts. The dev wallet above receives the 2.1M premine; launch and dev wallet can never change.`)
+await confirm(`Deploy the 7 MineCast contracts. The dev wallet above receives the 21M premine; launch and dev wallet can never change.`)
 if (old && !resume) fs.renameSync(planFile, planFile.replace(/\.json$/, `-${old.addresses.TokenCastOpenV4}.json`)) // keep the earlier record
 fs.writeFileSync(planFile, json(plan))
 for (const tx of plan.transactions.slice(0, -1)) {

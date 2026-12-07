@@ -17,7 +17,8 @@ interface IMonthlyMiningV4 {
 }
 
 /// @notice Community treasury. Tokens leave it only through two fixed monthly actions decided by stake vote:
-///         odd-month airdrop to prior-month miners, even-month burn. No address, Governor or timelock can spend it.
+///         odd-month airdrop of 10% of the free balance to prior-month miners (never more than they mined that
+///         month), even-month burn of 5% of it. No address, Governor or timelock can spend it.
 ///         Airdrops go only to miners who held at least a third of that month's mining staked when the
 ///         round opened; unclaimed and ineligible shares return to the treasury after the claim window.
 contract MineCastOpenDaoV4 is ReentrancyGuard {
@@ -87,9 +88,9 @@ contract MineCastOpenDaoV4 is ReentrancyGuard {
         r.miningMonth = previous;
         r.mined = mining.totalClaimedByMonth(previous);
         r.airdrop = number % 2 == 1;
-        uint256 target = r.mined * (r.airdrop ? AIRDROP_BPS : BURN_BPS) / 10_000;
-        uint256 available = token.balanceOf(address(this)) - reserved;
-        r.budget = target < available ? target : available;
+        // A share of the free balance, so the treasury never empties in one round however many mine.
+        r.budget = (token.balanceOf(address(this)) - reserved) * (r.airdrop ? AIRDROP_BPS : BURN_BPS) / 10_000;
+        if (r.airdrop && r.budget > r.mined) r.budget = r.mined; // nobody receives more than they mined that month
         if (r.budget == 0) revert InvalidRound();
         r.remaining = r.budget;
         reserved += r.budget;

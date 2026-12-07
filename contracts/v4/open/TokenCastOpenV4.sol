@@ -4,20 +4,21 @@ pragma solidity ^0.8.24;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ERC20Burnable} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
+import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 import {MineCastCalendar} from "../../v3/MineCastCalendar.sol";
 
 interface IOpenDistributorV4 {
     function token() external view returns (address);
 }
 
-/// @title Research V4 token: 0.01% dev premine, 99.99% daily mining
+/// @title Research V4 token: 0.1% dev premine, 99.9% daily mining
 /// @dev Supply limits are immutable. Stake governance (a timelock) may only choose which contract
 ///      distributes the budgets of FUTURE whole UTC months; it can never raise a cap, mint outside
 ///      the daily schedule or re-open a day that belongs to an earlier distributor.
 contract TokenCastOpenV4 is ERC20, ERC20Burnable {
     using Checkpoints for Checkpoints.Trace208;
     uint256 public constant MAX_SUPPLY = 21_000_000_000 ether;
-    uint256 public constant DEV_PREMINE = 2_100_000 ether;
+    uint256 public constant DEV_PREMINE = 21_000_000 ether;
     uint256 public constant MINING_BUDGET = MAX_SUPPLY - DEV_PREMINE;
     uint256 public constant DAILY_DECAY_BPS = 50;
     uint256 public constant BASE_DAILY_EMISSION = MINING_BUDGET * DAILY_DECAY_BPS / 10_000;
@@ -26,6 +27,9 @@ contract TokenCastOpenV4 is ERC20, ERC20Burnable {
     /// @notice Permanent mining boost: level L multiplies weight and the per-wallet daily cap by 1 + 0.2L.
     uint256 public constant MAX_BOOST_LEVEL = 9;
     uint256 public constant BOOST_PRICE = 1_000_000 ether; // every level burns the same amount
+    string private constant DESCRIPTION = "MineCast: Farcaster users mine CAST on Base by casting. "
+        "21,000,000,000 max supply, 0.1% dev premine. No owner, no pause, no manual mint.";
+    string private constant LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#6403fb"/><g transform="translate(9.161 8.982) scale(0.02552)" fill="#fff"><polygon points="0,0 536,0 536,86 127,260 0,191"/><polygon points="127,260 536,452 536,529 0,529 0,336"/></g></svg>';
 
     address public immutable devWallet;
     uint64 public immutable launchTime;
@@ -95,6 +99,14 @@ contract TokenCastOpenV4 is ERC20, ERC20Burnable {
     /// @notice Distributor responsible for the current mining day (zero before finalization).
     function distributor() external view returns (address) { return distributorForDay(currentDay()); }
 
+    /// @notice ERC-7572 contract metadata, fully onchain and unchangeable: name, symbol, description and logo.
+    ///         No link to any website, so a lapsed domain can never point holders somewhere else.
+    function contractURI() external pure returns (string memory) {
+        return string.concat("data:application/json;base64,", Base64.encode(bytes(string.concat(
+            '{"name":"TOKENCAST","symbol":"CAST","description":"', DESCRIPTION,
+            '","image":"data:image/svg+xml;base64,', Base64.encode(bytes(LOGO_SVG)), '"}'))));
+    }
+
     function currentDay() public view returns (uint256) {
         return block.timestamp <= launchTime ? 0 : (block.timestamp - launchTime) / 1 days;
     }
@@ -130,7 +142,7 @@ contract TokenCastOpenV4 is ERC20, ERC20Burnable {
         return level < MAX_BOOST_LEVEL ? level : MAX_BOOST_LEVEL;
     }
 
-    /// @notice Zero-based mining budget: 104,989,500 on day 0, reduced 0.5% daily.
+    /// @notice Zero-based mining budget: 104,895,000 on day 0, reduced 0.5% daily.
     function dailyEmissionForDay(uint256 day) public pure returns (uint256) {
         return BASE_DAILY_EMISSION * _decayFactor(day) / PRECISION;
     }

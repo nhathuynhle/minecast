@@ -7,21 +7,21 @@ import { certificateSupport } from './quorum-model.mjs'
 
 const UNIT = 10n ** 18n
 
-test('2.1M dev premine is 0.01% inside 21B; zero completed days unlock no mining', () => {
-  assert.equal(DEV_PREMINE, 2_100_000n * UNIT)
-  assert.equal(DEV_PREMINE * 10000n, MAX_SUPPLY)
-  assert.equal(MINING_BUDGET, 20_997_900_000n * UNIT)
+test('21M dev premine is 0.1% inside 21B; zero completed days unlock no mining', () => {
+  assert.equal(DEV_PREMINE, 21_000_000n * UNIT)
+  assert.equal(DEV_PREMINE * 1000n, MAX_SUPPLY)
+  assert.equal(MINING_BUDGET, 20_979_000_000n * UNIT)
   assert.equal(DEV_PREMINE + MINING_BUDGET, MAX_SUPPLY)
   assert.equal(miningCeilingAfterDays(0), 0n)
   assert.equal(lifetimeCeilingAfterDays(0), DEV_PREMINE)
 })
 
-test('mining starts at 104,989,500 and retains 99.5% each day', () => {
-  assert.equal(FIRST_DAY_POOL, 104_989_500n * UNIT)
+test('mining starts at 104,895,000 and retains 99.5% each day', () => {
+  assert.equal(FIRST_DAY_POOL, 104_895_000n * UNIT)
   assert.equal(miningPoolForDay(0), FIRST_DAY_POOL)
-  assert.equal(miningPoolForDay(1), 104_464_552n * UNIT + UNIT / 2n)
-  assert.equal(miningPoolForDay(2), 103_942_229n * UNIT + 7375n * UNIT / 10000n)
-  assert.equal(miningPoolForDay(0) / 100n, 1_049_895n * UNIT)
+  assert.equal(miningPoolForDay(1), 104_370_525n * UNIT)
+  assert.equal(miningPoolForDay(2), 103_848_672n * UNIT + 375n * UNIT / 1000n)
+  assert.equal(miningPoolForDay(0) / 100n, 1_048_950n * UNIT)
 })
 
 test('budgets agree with independent rational arithmetic within one wei', () => {
@@ -74,7 +74,7 @@ test('a sole dev operator holds 100% active weight, conditional on the explicit 
   const result = validatorCertificateSupport([{ id: 'dev', stake: MIN_VALIDATOR_BOND }], ['dev'], MIN_VALIDATOR_BOND)
   assert.equal(result.quorumReached, true)
   assert.equal(result.signedStake, result.totalStake)
-  assert.equal(DEV_PREMINE - MIN_VALIDATOR_BOND, 1_100_000n * UNIT)
+  assert.equal(DEV_PREMINE - MIN_VALIDATOR_BOND, 20_000_000n * UNIT)
   // This 1M network threshold is only a fixture. It remains unchosen for deployment.
 })
 

@@ -1,11 +1,11 @@
-// Open Node research budget: 2.1M dev premine (0.01%), optional liquidity later.
+// Open Node research budget: 21M dev premine (0.1%), optional liquidity later.
 // Matches TokenCastOpenV4. Not wired to legacy TokenCastV4, snapshot.mjs or the live app.
 import { pathToFileURL } from 'node:url'
 import { formatUnits } from 'viem'
 import { certificateSupport } from './quorum-model.mjs'
 
 export const MAX_SUPPLY = 21_000_000_000n * 10n ** 18n
-export const DEV_PREMINE = 2_100_000n * 10n ** 18n
+export const DEV_PREMINE = 21_000_000n * 10n ** 18n
 export const MINING_BUDGET = MAX_SUPPLY - DEV_PREMINE
 export const FIRST_DAY_POOL = MINING_BUDGET * 50n / 10_000n
 export const MIN_VALIDATOR_BOND = 1_000_000n * 10n ** 18n

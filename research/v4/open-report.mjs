@@ -2,7 +2,7 @@
 import { encodeAbiParameters, hashTypedData, keccak256, concatHex, toHex, zeroHash, zeroAddress, getAddress } from 'viem'
 import { miningPoolForDay } from './node/bootstrap-model.mjs'
 
-export const POLICY_HASH = keccak256(toHex('MineCast.OpenV4.Quorum.10:premine2100000:decay50bps:cap100bps:floor10000:followers1-10x-engagement0-10-sqrt-reactors30d-at-close:node3x-prevday-own-commit-fixed-at-cutoff:invite+0.1-max10-in-cap100-fid-once-f100:surplus5-95:onchain-sessions:claim7d:boost-burn-L1-9-x0.2-1M-each-cap*(1+0.2L)-ceil200:followers-weekly-mon-link7d-account30d:utc-day-sessions:commit30m-salted-open-until-reveal:review1h:cast30m-one-day:dupe-text-earliest'))
+export const POLICY_HASH = keccak256(toHex('MineCast.OpenV4.Quorum.10:premine21000000:decay50bps:cap100bps:floor10000:followers1-10x-engagement0-10-sqrt-reactors30d-at-close:node3x-prevday-own-commit-fixed-at-cutoff:invite+0.1-max10-in-cap100-fid-once-f100:surplus5-95:onchain-sessions:claim7d:boost-burn-L1-9-x0.2-1M-each-cap*(1+0.2L)-ceil200:followers-weekly-mon-link7d-account30d:utc-day-sessions:commit30m-salted-open-until-reveal:review1h:cast30m-one-day:dupe-text-earliest'))
 export const types = { DailyReport: [
   { name: 'day', type: 'uint256' }, { name: 'root', type: 'bytes32' },
   { name: 'totalWeight', type: 'uint256' }, { name: 'allocated', type: 'uint256' },

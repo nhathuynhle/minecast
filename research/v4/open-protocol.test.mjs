@@ -150,8 +150,14 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     return r
   }
 
-  await scenario('immutable lifetime/day caps and 2.1M premine match integer model', async () => {
+  await scenario('immutable lifetime/day caps and 21M premine match integer model; logo metadata is onchain', async () => {
     assert.equal(await read(token, 'totalSupply'), DEV_PREMINE)
+    const uri = await read(token, 'contractURI'), prefix = 'data:application/json;base64,'
+    assert.ok(uri.startsWith(prefix))
+    const meta = JSON.parse(Buffer.from(uri.slice(prefix.length), 'base64').toString('utf8'))
+    assert.equal(meta.name, 'TOKENCAST'); assert.equal(meta.symbol, 'CAST'); assert.match(meta.description, /0\.1% dev premine/)
+    assert.equal(Buffer.from(meta.image.replace('data:image/svg+xml;base64,', ''), 'base64').toString('utf8'),
+      fs.readFileSync('public/minecast-logo.svg', 'utf8').trim())
     assert.equal(await read(token, 'bootstrapAdmin'), zeroAddress)
     assert.equal(await read(token, 'MAX_SUPPLY'), MAX_SUPPLY)
     await denied(token, 'finalizeDistributor', [mining.address, timelock.address], admin, 'AlreadyFinalized')
@@ -175,7 +181,8 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
       launchTime: Number((await now() / DAY + 15n) * DAY), pendingNonce: await c.getTransactionCount({ address: admin, blockTag: 'pending' }) }
     const currentTime = Number(await now())
     assert.throws(() => prepareDeployment({ ...config, devWallet: zeroAddress }, bundled, currentTime), /nonzero/)
-    assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 86400 }, bundled, currentTime), /4 days/)
+    assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 86400 }, bundled, currentTime), /3 days and 1 hour/)
+    assert.throws(() => prepareDeployment({ ...config, launchTime: currentTime + 3 * 86400 + 3600 }, bundled, currentTime), /3 days and 1 hour/)
     assert.throws(() => prepareDeployment({ ...config, launchTime: config.launchTime + 3600 }, bundled, currentTime), /00:00 UTC/)
     const plan = prepareDeployment(config, bundled, currentTime)
     for (const [i, tx] of plan.transactions.entries()) {
@@ -692,7 +699,9 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     await at(feb + 16n * DAY) // alice's stake is over 30 days old: it votes without any activation
     await send(mining, 'finalizeMonth', [feb])
     assert.equal(await read(mining, 'totalClaimedByMonth', [203001n]), r.report.allocated)
+    const free = await read(token, 'balanceOf', [dao.address]) - await read(dao, 'reserved')
     await send(dao, 'openMonthlyVote', [], outsider)
+    assert.equal((await read(dao, 'rounds', [203002n]))[8], free * 500n / 10_000n) // burns 5% of the free treasury
     await send(staking, 'withdraw', [100n * unit], alice)
     await send(token, 'transfer', [bob, 100n * unit], alice)
     await send(token, 'approve', [staking.address, 100n * unit], bob); await send(staking, 'stake', [100n * unit], bob)
@@ -737,10 +746,14 @@ test('Open V4: real stake quorum, full allocation publication, staking and DAO',
     const march = 1898553600n
     // Audit LOW-2: stake is read at the end of the 16th, not when someone opens the round. Bob stakes a day late.
     await at(march + 17n * DAY); await send(token, 'approve', [staking.address, minedB], bob); await send(staking, 'stake', [minedB], bob)
-    await at(march + 18n * DAY); await send(dao, 'openMonthlyVote')
+    await at(march + 18n * DAY)
+    const free = await read(token, 'balanceOf', [dao.address]) - await read(dao, 'reserved')
+    await send(dao, 'openMonthlyVote')
     await send(dao, 'vote', [203003n, true])
     const round = await read(dao, 'rounds', [203003n])
     assert.equal(round[6], 203002n); assert.equal(round[7], minedA + minedB)
+    // 10% of the free treasury, capped at what was mined: here the treasury is far larger, so the cap binds
+    assert.ok(free * 1000n / 10_000n > round[7]); assert.equal(round[8], round[7])
     await at(round[1] + 3n * DAY) // nobody calls settle: alice's claim settles the passed round
     assert.equal((await read(dao, 'rounds', [203003n]))[4], false)
     const before = await read(token, 'balanceOf', [alice]), share = round[8] * minedA / round[7]

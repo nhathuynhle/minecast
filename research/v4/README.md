@@ -4,7 +4,7 @@
 
 Đã có bộ Solidity riêng trong `contracts/v4/open`: token, registry cọc, oracle/distributor theo quorum, công thức thưởng và staking; dùng DAO tháng trong `contracts/v4/MineCastMonthlyDaoV4.sol`. Có builder báo cáo EIP-712/Merkle, xuất ABI/bytecode, kế hoạch deploy chưa ký và trình kiểm tra bytecode/binding. **Tích hợp miniapp/API V4 local đã có**; xem [cấu hình, migration và kiểm thử](./MINIAPP-INTEGRATION.md). Mini app, API và token Base Sepolia đang phục vụ người dùng vẫn chạy luồng cũ cho tới khi bật cấu hình V4. Chưa deploy Open V4, chưa có audit độc lập hoặc mạng node vận hành.
 
-Open V4 giữ premine 2,1 triệu vào ví dev; mining 20.997.900.000 token, ngày đầu 104.989.500, giảm 0,5%/ngày. Cọc node và tổng cọc mạng đều tối thiểu 1 triệu. Công thức boost, trần 1%, phân bổ dư 5/95 và hạn claim mining 24 giờ được contract thực thi. Mọi allocation phải công bố onchain trước claim. [Thanh khoản khóa LP](./LIQUIDITY-IMPLEMENTATION.md) vẫn là mô-đun tùy chọn riêng.
+Open V4 premine 21 triệu (0,1%) vào ví dev; mining 20.979.000.000 token, ngày đầu 104.895.000, giảm 0,5%/ngày. Airdrop tháng lẻ = 10% số dư tự do của kho, không vượt tổng số đã đào tháng trước; burn tháng chẵn = 5% số dư tự do. Cọc node và tổng cọc mạng đều tối thiểu 1 triệu. Công thức boost, trần 1%, phân bổ dư 5/95 và hạn claim mining 24 giờ được contract thực thi. Mọi allocation phải công bố onchain trước claim. [Thanh khoản khóa LP](./LIQUIDITY-IMPLEMENTATION.md) vẫn là mô-đun tùy chọn riêng.
 
 **Phần dưới là tài liệu lịch sử của V4 Nitro, không phải hướng dẫn triển khai Open V4.** Giữ mã/test cũ để nghiên cứu và hồi quy; không dùng `snapshot.mjs`, `emission.mjs` hoặc ABI Nitro thay cho Open V4.
 

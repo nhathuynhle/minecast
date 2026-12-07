@@ -100,7 +100,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
     </Part>
 
     <Part id="votes" title="Monthly vote">
-      <p>Odd months vote on an airdrop of 10% of last month's mining to miners who had at least a third of what they mined staked by the end of the 16th (UTC). Even months vote on burning 5% of it from the treasury.</p>
+      <p>Odd months vote on an airdrop of 10% of the treasury's free balance to last month's miners, shared by what each mined and never more than they mined in total. To collect, keep at least a third of what you mined staked at the end of the 16th (UTC). Even months vote on burning 5% of the treasury's free balance.</p>
       <p>A round opens once the previous month is closed, between the 17th and the 28th (UTC). Voting lasts 7 days, Yes must beat No, and a passing result waits 72 hours.</p>
     </Part>
 
@@ -110,7 +110,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
     </Part>
 
     <Part id="token" title="Token">
-      <p>TOKENCAST (ticker $CAST) has a lifetime maximum of 21,000,000,000 and a developer premine of 2,100,000. Burns lower the supply and never restore the mint limit.</p>
+      <p>TOKENCAST (ticker $CAST) has a lifetime maximum of 21,000,000,000 and a developer premine of 21,000,000 (0.1%). Burns lower the supply and never restore the mint limit.</p>
       {LIQUIDITY_PUBLIC && <p>Anyone can add CAST and ETH to the Uniswap v3 pool from the Token tab. Each deposit is a full-range position you own as an NFT; withdraw it any time with the fees it earned. Swaps pay 1% into the pool, and a moving price changes the mix of CAST and ETH you get back.</p>}
     </Part>
   </article>

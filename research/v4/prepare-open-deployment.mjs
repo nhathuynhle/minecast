@@ -15,8 +15,8 @@ export function prepareDeployment(config, contracts, currentTime = Math.floor(Da
   if (deployer === zeroAddress || devWallet === zeroAddress) throw Error('Set explicit nonzero deployer and devWallet')
   if (!Number.isSafeInteger(config.pendingNonce) || config.pendingNonce < 0) throw Error('Set pendingNonce from the intended chain immediately before deployment')
   // A Base Sepolia rehearsal may launch sooner; days before the first node activates (3-day join delay) then get no report or rewards.
-  const lead = config.chainId === 84532 ? 0 : 4 * 86400 // 3-day join delay plus one day of slack
-  if (!Number.isSafeInteger(config.launchTime) || config.launchTime <= currentTime + lead) throw Error('Leave at least 4 days to register and activate the first validator before launch')
+  const lead = config.chainId === 84532 ? 0 : 3 * 86400 + 3600 // 3-day join delay plus an hour to register and activate
+  if (!Number.isSafeInteger(config.launchTime) || config.launchTime <= currentTime + lead) throw Error('Leave at least 3 days and 1 hour to register and activate the first validator before launch')
   if (config.launchTime % 86400 !== 0) throw Error('launchTime must be 00:00 UTC so distributor changes align with UTC months')
   const addresses = Object.fromEntries(DEPLOY_NAMES.map((name, i) => [name, getContractAddress({ from: deployer, nonce: BigInt(config.pendingNonce + i) })]))
   const token = addresses.TokenCastOpenV4, staking = addresses.MineCastOpenStakingV4, timelock = addresses.TimelockController

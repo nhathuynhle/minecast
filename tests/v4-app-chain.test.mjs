@@ -107,7 +107,7 @@ test('miniapp V4 reads and wallet actions integrate with actual contracts', asyn
 
   await t.test('network identity, immutable bindings and premine are read from Base', async () => {
     const n = await network()
-    assert.equal(n.totalSupply, parseEther('2100000')); assert.equal(n.maxSupply, parseEther('21000000000'))
+    assert.equal(n.totalSupply, parseEther('21000000')); assert.equal(n.maxSupply, parseEther('21000000000'))
     assert.equal(n.balance, 0n); assert.equal(n.totalBond, parseEther('1000000'))
     await assert.rejects(readApp.verifyV4(c, { ...config, chainId: 8453 }), /network/)
     await assert.rejects(readApp.verifyV4(c, { ...config, dao: other }), /links|returned no data/)
