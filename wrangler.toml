@@ -1,0 +1,5 @@
+# Cloudflare Pages: static site from the Vite build, /api/* from functions/api/[[path]].ts.
+name = "minecast"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"] # process.env carries the project's variables and secrets
