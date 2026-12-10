@@ -10,6 +10,7 @@ export default defineConfig({
       input: {
         app: path.resolve(__dirname, "index.html"),
         ops: path.resolve(__dirname, "ops.html"),
+        dashboard: path.resolve(__dirname, "dashboard.html"),
       },
     },
   },
