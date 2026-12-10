@@ -125,6 +125,27 @@ test('the invite list shows only wallets the distributor agrees on, with names a
   assert.match(calls[0].path,new RegExp('inviter_wallet=eq.'+inviter))
   assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=invites&inviter=nope'))).status,400)
 })
+test('the public casts list defaults to the latest day and adds usernames',async()=>{
+  rows=[{fid:7,day:5,wallet_address:'0x'+'7'.repeat(40),cast_hash:castHash,inviter_wallet:null}]
+  globalThis.fetch=async url=>{assert.match(String(url),/user\/bulk\?fids=7$/);return Response.json({users:[{fid:7,username:'alice'}]})}
+  const r=await handler(new Request('https://app.test/api/v4/mining?action=casts'))
+  assert.equal(r.status,200);assert.match(r.headers.get('cache-control'),/s-maxage=30/)
+  const b=await r.json()
+  assert.equal(b.day,5);assert.equal(b.entries[0].username,'alice');assert.equal(b.nextOffset,null)
+  assert.match(calls[0].path,/order=day\.desc&limit=1/);assert.match(calls[1].path,/day=eq\.5&.*order=started_at\.desc&limit=100&offset=0/)
+  rows=[]
+  assert.equal((await (await handler(new Request('https://app.test/api/v4/mining?action=casts'))).json()).day,null)
+  assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=casts&day=x'))).status,400)
+})
+test('inviters are ranked by distinct invited wallets',async()=>{
+  const a='0x'+'a'.repeat(40), b='0x'+'b'.repeat(40)
+  rows=[{inviter_wallet:a,wallet_address:'0x'+'7'.repeat(40),day:1},{inviter_wallet:a,wallet_address:'0x'+'7'.repeat(40),day:2},
+    {inviter_wallet:b,wallet_address:'0x'+'8'.repeat(40),day:3},{inviter_wallet:b,wallet_address:'0x'+'9'.repeat(40),day:1}]
+  const r=await handler(new Request('https://app.test/api/v4/mining?action=inviters'))
+  assert.equal(r.status,200);assert.match(r.headers.get('cache-control'),/s-maxage=60/)
+  assert.deepEqual((await r.json()).inviters,[{wallet:b,invites:2,lastDay:3},{wallet:a,invites:1,lastDay:2}])
+  assert.match(calls[0].path,/inviter_wallet=not\.is\.null/)
+})
 test('missing Neynar follower count is unknown rather than a fabricated x1',async()=>{
   delete cast.author.follower_count
   assert.equal((await handler(req({followers:100000,nodeWork:true}))).status,201)
