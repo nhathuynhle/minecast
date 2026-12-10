@@ -57,6 +57,41 @@ export default async function handler(request: Request) {
       response.headers.set("Cache-Control", "public, max-age=0, s-maxage=60")
       return response
     }
+    // Public dashboard: one day's mining casts, newest first; no day means the latest day with casts.
+    if (request.method === "GET" && url.searchParams.get("action") === "casts") {
+      let day = url.searchParams.get("day") ?? ""
+      const offset = url.searchParams.get("offset") ?? "0"
+      if (!/^\d{0,8}$/.test(day) || !/^\d{1,8}$/.test(offset)) return respond({ error: "Invalid casts page." }, 400)
+      if (!day) {
+        const [latest] = await (await supabase(`v4_mining_sessions?${scopeV4(deployment)}&select=day&order=day.desc&limit=1`)).json() as { day: number }[]
+        if (!latest) return respond({ ...identityV4(deployment), day: null, entries: [], nextOffset: null })
+        day = String(latest.day)
+      }
+      const result = await supabase(`v4_mining_sessions?${scopeV4(deployment)}&day=eq.${Number(day)}&select=fid,wallet_address,cast_hash,started_at,follower_count,estimated_weight,inviter_wallet&order=started_at.desc&limit=100&offset=${Number(offset)}`)
+      const rows = await result.json() as { fid: number }[]
+      const names = await usernames(rows.map(r => r.fid))
+      const response = respond({ ...identityV4(deployment), day: Number(day), entries: rows.map(r => ({ ...r, username: names.get(r.fid) ?? null })), nextOffset: rows.length === 100 ? Number(offset) + 100 : null })
+      response.headers.set("Cache-Control", "public, max-age=0, s-maxage=30")
+      return response
+    }
+    // Public dashboard: inviters ranked by invitees recorded at session start; the distributor decides which count.
+    if (request.method === "GET" && url.searchParams.get("action") === "inviters") {
+      const byInviter = new Map<string, { wallets: Set<string>; lastDay: number }>()
+      for (let page = 0; page < 20; page++) { // shortcut: reads at most 20,000 invited sessions; move to a SQL view past that
+        const rows = await (await supabase(`v4_mining_sessions?${scopeV4(deployment)}&inviter_wallet=not.is.null&select=inviter_wallet,wallet_address,day&order=id.asc&limit=1000&offset=${page * 1000}`)).json() as { inviter_wallet: string; wallet_address: string; day: number }[]
+        for (const r of rows) {
+          const entry = byInviter.get(r.inviter_wallet) ?? { wallets: new Set<string>(), lastDay: 0 }
+          entry.wallets.add(r.wallet_address.toLowerCase()); entry.lastDay = Math.max(entry.lastDay, Number(r.day))
+          byInviter.set(r.inviter_wallet, entry)
+        }
+        if (rows.length < 1000) break
+      }
+      const inviters = [...byInviter].map(([wallet, e]) => ({ wallet, invites: e.wallets.size, lastDay: e.lastDay }))
+        .sort((a, b) => b.invites - a.invites || b.lastDay - a.lastDay).slice(0, 100)
+      const response = respond({ ...identityV4(deployment), inviters })
+      response.headers.set("Cache-Control", "public, max-age=0, s-maxage=60")
+      return response
+    }
     if (request.method !== "GET" && request.method !== "POST") return respond({ error: "Method not allowed" }, 405)
     const fid = await requireFarcasterUser(request)
     const sessions = await sessionsV4(deployment, fid)
