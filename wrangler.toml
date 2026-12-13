@@ -8,7 +8,6 @@ compatibility_flags = ["nodejs_compat"] # process.env carries the project's vari
 [vars]
 VITE_MINING_PROTOCOL = "v4"
 VITE_V4_CHAIN_ID = "8453"
-VITE_V4_RPC_URL = "https://mainnet.base.org"
 VITE_V4_TOKEN_ADDRESS = "0x337eB9A0b565467D6f42f673fd7e5B9873333862"
 VITE_V4_DISTRIBUTOR_ADDRESS = "0x3147AB9d17E0C5A8095fBF3e2Ff0D31eF143807d"
 VITE_V4_STAKING_ADDRESS = "0x4eB81870DEa09D98a709Aa875aea2Fb7bdd4EdF3"
