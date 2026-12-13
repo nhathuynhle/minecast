@@ -376,7 +376,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
             : <p className="v4-muted">Stopped. The bond can be withdrawn from {new Date(Number(node.withdrawAt) * 1000).toLocaleString()}.</p>)
           : <>{!node.activated && <p className="v4-muted">Starts counting after {new Date(Number(node.startsAt) * 1000).toLocaleString()}, from the next 00:00 UTC.</p>}
             {node.pending > 0n && <p className="v4-muted">{BigInt(timestamp) < node.readyAt ? `The addition counts after ${new Date(Number(node.readyAt) * 1000).toLocaleString()}, from the next 00:00 UTC.` : "Ready: your node worker counts the addition within 10 minutes, from the next 00:00 UTC."}</p>}
-            {node.activated && <><label>Add CAST to your node<input inputMode="decimal" placeholder="0.00" value={bondAmount} onChange={e => setBondAmount(e.target.value)} /></label>
+            {node.activated && <><label>Add CAST to your node<input inputMode="decimal" placeholder="0.00" value={bondAmount} onChange={e => setBondAmount(e.target.value.replace(",", "."))} /></label>
               <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST. An addition waits 3 days like a new node; each addition restarts that wait.</p>
               <Button disabled={locked || !bondAmount} onClick={() => void bondAction(node.key)}>Add to node bond</Button></>}
             {!confirmStop ? <Button secondary disabled={locked} onClick={() => setConfirmStop(true)}>Stop this node</Button>
@@ -386,7 +386,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
         </Card>}
         {!node && account && <Card title="Run a node" help={() => setGuide("network")}>
           <label>Node signing address<input placeholder="0x…" value={nodeKey} onChange={e => setNodeKey(e.target.value)} /></label>
-          <label>Bond<input inputMode="decimal" placeholder="1000000" value={bondAmount} onChange={e => setBondAmount(e.target.value)} /></label>
+          <label>Bond<input inputMode="decimal" placeholder="1000000" value={bondAmount} onChange={e => setBondAmount(e.target.value.replace(",", "."))} /></label>
           <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST. The minimum is 1,000,000. The node starts counting 3 days after you register, from the next 00:00 UTC; its software activates itself. Set up the node server first (see the guide).</p>
           <Button disabled={locked || !nodeKey || !bondAmount} onClick={() => void registerAction()}>Register node</Button>
         </Card>}
@@ -404,15 +404,15 @@ function ConnectedV4({ config }: { config: V4Config }) {
             <span>#{String(m.id)}<br /><small className="v4-muted">{tokens(m.token, 0)} CAST + {tokens(m.eth, 5)} ETH</small></span>
             <Button secondary disabled={locked} onClick={() => { const held = amountsOf(m.liquidity, pool); void transact({ kind: "removeLiquidity", positions: pool.positions, castFirst: pool.castFirst,
               to: account!, id: m.id, liquidity: m.liquidity, minToken: withSlippage(held.token), minEth: withSlippage(held.eth) }) }}>Withdraw</Button></li>)}</ul>}
-          <label>CAST to add<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value)} /></label>
+          <label>CAST to add<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value.replace(",", "."))} /></label>
           <p className="v4-muted">{AMOUNT.test(lpToken.trim()) ? `Needs ${tokens(quoteEth(parseUnits(lpToken.trim(), 18), pool), 6)} ETH at the current price. ` : ""}In your wallet: {tokens(network.balance)} CAST.</p>
           <Button disabled={locked || !account || !lpToken} onClick={() => void liquidityAction(pool)}>Add liquidity</Button>
           <p className="v4-muted">Each deposit is a full-range position you own (an NFT in your wallet); withdraw it any time with its earned fees. Swaps pay a 1% fee into the pool. If the price moves, you get back a different mix of CAST and ETH.</p>
         </> : <>
           {/* Uniswap pools are permissionless, so gating this button would protect nothing; the first deposit sets the price. */}
           <p className="v4-muted">The CAST/ETH pool is not open yet. The first deposit opens it and sets the starting price.</p>
-          <label>CAST<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value)} /></label>
-          <label>ETH<input inputMode="decimal" placeholder="0.00" value={lpEth} onChange={e => setLpEth(e.target.value)} /></label>
+          <label>CAST<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value.replace(",", "."))} /></label>
+          <label>ETH<input inputMode="decimal" placeholder="0.00" value={lpEth} onChange={e => setLpEth(e.target.value.replace(",", "."))} /></label>
           {AMOUNT.test(lpToken.trim()) && AMOUNT.test(lpEth.trim()) && parseUnits(lpToken.trim(), 18) > 0n &&
             <p className="v4-muted">Starting price: {tokens(parseUnits(lpEth.trim(), 18) * 10n ** 24n / parseUnits(lpToken.trim(), 18), 6)} ETH per 1M CAST.</p>}
           <Button disabled={locked || !account || !lpToken || !lpEth} onClick={() => void liquidityAction(pool)}>Open the pool</Button>
@@ -422,7 +422,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
       </>}
       {tab === "dao" && <>
         <Card title="Stake" help={() => setGuide("staking")}><dl className="v4-stats"><Stat label="Total staked">{tokens(network.totalStaked)}</Stat><Stat label="Your stake">{tokens(stake?.balance ?? 0n)}</Stat><Stat label="Your voting power">{tokens(stake?.votingPower ?? 0n)}</Stat><Stat label="Staking reward pool">{tokens(network.rewardLiability)}</Stat></dl>
-          <label>Amount (CAST)<input inputMode="decimal" placeholder="0.00" value={stakeAmount} onChange={e => setStakeAmount(e.target.value)} /></label>
+          <label>Amount (CAST)<input inputMode="decimal" placeholder="0.00" value={stakeAmount} onChange={e => setStakeAmount(e.target.value.replace(",", "."))} /></label>
           {account && <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST{network.balance > 0n && <button type="button" className="v4-max" disabled={locked} onClick={() => void transact({ kind: "stake", amount: network.balance })}>Stake all</button>}</p>}
           <div className="v4-actions"><Button disabled={locked || !stakeAmount} onClick={() => void amountAction("stake")}>Stake</Button><Button disabled={locked || !stakeAmount || !stake || timestamp < stake.lockedUntil} secondary onClick={() => void amountAction("withdraw")}>Withdraw</Button></div>
           <p className="v4-muted">Each top-up locks your whole stake for 30 days. Staked tokens vote once they are 30 days old.</p>
