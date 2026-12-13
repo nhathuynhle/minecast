@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { getAddress, isAddress, parseUnits, zeroAddress, type Address } from "viem"
 import { base, baseSepolia } from "viem/chains"
 import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, ArrowDownToLine, Send, BookOpen, Info } from "lucide-react"
-import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
+import { addMiniApp, bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
 import { amountsOf, quoteEth, quoteSwap, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
@@ -51,6 +51,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [tab, setTab] = useState("mine")
   const [guide, setGuide] = useState<GuideSection | "top" | null>(null)
   const [identity, setIdentity] = useState<FarcasterIdentity | null>(null)
+  const [addHidden, setAddHidden] = useState(false)
   // The connected wallet is kept per chain, not per deployment, so a redeploy does not silently disconnect it.
   const accountKey = `minecast:v4:${config.chainId}:account`
   const [account, setAccount] = useState<Address | undefined>(() => { const a = load<string>(accountKey) ?? load<string>(`${scope}:account`); return a && isAddress(a) ? getAddress(a) : undefined })
@@ -329,6 +330,8 @@ function ConnectedV4({ config }: { config: V4Config }) {
     <div className="v4-toolbar"><button type="button" className="v4-wallet" onClick={() => void connect()} disabled={busy || Boolean(pending)}><Wallet size={17} />{account ? short(account) : "Connect Farcaster wallet"}</button>
       <div className="v4-actions"><button type="button" className="v4-icon-button" onClick={() => setGuide("top")} aria-label="Whitepaper"><BookOpen size={18} /></button>
         <button type="button" className="v4-icon-button" onClick={() => void refresh()} disabled={refreshing} aria-label="Refresh chain data"><RefreshCw size={18} className={refreshing ? "animate-spin" : ""} /></button></div></div>
+    {identity && !identity.added && !addHidden && <div className="v4-message"><span>Add MineCast to your Farcaster apps so mining is one tap away.</span>
+      <Button onClick={() => void addMiniApp().finally(() => setAddHidden(true))}>Add MineCast</Button><button type="button" onClick={() => setAddHidden(true)}>Not now</button></div>}
     {error && <div role="alert" className="v4-message error">{error}<button onClick={() => void refresh()}>Retry</button></div>}
     {!network && !error && <p role="status" className="v4-muted">Reading V4 contracts…</p>}
     {tx.message && <div role="status" aria-live="polite" className={`v4-message ${tx.status === "error" ? "error" : ""}`}>
