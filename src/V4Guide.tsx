@@ -111,6 +111,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
 
     <Part id="token" title="Token">
       <p>TOKENCAST (ticker $CAST) has a lifetime maximum of 21,000,000,000 and a developer premine of 21,000,000 (0.1%). Burns lower the supply and never restore the mint limit.</p>
+      <p>The premine is split three ways: 1,000,000 bonds the first node; 10,000,000 is held to protect the project in its early days and will later be burned or airdropped to the community; 10,000,000 is set aside for DEX liquidity.</p>
       {LIQUIDITY_PUBLIC && <p>Anyone can add CAST and ETH to the Uniswap v3 pool from the Token tab. Each deposit is a full-range position you own as an NFT; withdraw it any time with the fees it earned. Swaps pay 1% into the pool, and a moving price changes the mix of CAST and ETH you get back.</p>}
     </Part>
   </article>
