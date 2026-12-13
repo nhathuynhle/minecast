@@ -151,3 +151,9 @@ test('swap (Uniswap V3): buy sends ETH for CAST, sell unwraps WETH to the seller
   assert.deepEqual([unwrap.functionName, unwrap.args[0], unwrap.args[1]], ['unwrapWETH9', 3n, to]) // the router pays out the WETH it kept
   assert.throws(() => actionCall(config, { kind: 'swap', router: v3.router, weth: v3.weth, buy: true, to, amountIn: 5n, minOut: 0n })) // no zero minimum
 })
+
+test('burn destroys the caller\'s own CAST through the token and refuses zero', () => {
+  const call = actionCall(config, { kind: 'burn', amount: 7n })
+  assert.deepEqual([call.address, call.functionName, call.args, call.label], [config.token, 'burn', [7n], 'Burn CAST'])
+  assert.throws(() => actionCall(config, { kind: 'burn', amount: 0n }))
+})
