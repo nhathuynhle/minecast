@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { zeroAddress, zeroHash } from 'viem'
-import { collect, keepSessions, pickAnnouncement, prewarm, withinTolerance } from './open-worker.mjs'
+import { ONE_CAST_PER_REACTOR_FROM_DAY, collect, keepSessions, oneCastPerReactor, pickAnnouncement, prewarm, withinTolerance } from './open-worker.mjs'
 import { textKey } from './farcaster-source.mjs'
 import { buildOpenReport, openDigest } from '../open-report.mjs'
 
@@ -162,4 +162,23 @@ test('duplicate casts: a later cast whose first 10 letters or digits repeat an e
   // Order is by session start, then FID: the same text at the same second keeps the lower FID.
   assert.deepEqual(keepSessions([session(2, 2), session(1, 1)], ['abc', 'abc']).map(s => Number(s.fid)), [1])
   assert.deepEqual(keepSessions([session(1, 1)], [null]), []) // unproven sessions never block or count
+})
+
+test('from ONE_CAST_PER_REACTOR_FROM_DAY an account counts only for the mining cast it reacted to first', async t => {
+  t.mock.method(globalThis, 'fetch', async url => snapchain(new URL(url)))
+  const day = ONE_CAST_PER_REACTOR_FROM_DAY
+  days[day] = [session(11), session(12, 12, at + 5n)]
+  followers[11] = followers[12] = []
+  // 1000 liked fid 12 first and 1001 liked fid 11 first. Fid 11 had 4 reactors (tier 4) under the old count, now 3 (tier 1).
+  reactions[11] = [[1000, 'Like', at + 120n], [1001, 'Like', at + 60n], [1002, 'Recast', at + 60n], [1006, 'Like', at + 60n]]
+  reactions[12] = [[1000, 'Like', at + 60n], [1001, 'Like', at + 90n], ...old(3, 1003)]
+  const input = await collect({ client, distributor, day, launchTime: launch })
+  assert.deepEqual(input.entries.map(e => [Number(e.fid), e.engagement]), [[11, 1], [12, 4]])
+  // Earlier days keep the old count: every reactor counts for every cast it reacted to.
+  days[day - 1n] = days[day]
+  assert.deepEqual((await collect({ client, distributor, day: day - 1n, launchTime: launch })).entries.map(e => e.engagement), [4, 4])
+})
+
+test('oneCastPerReactor: the earliest reaction wins and a tie goes to the earlier session', () => {
+  assert.deepEqual(oneCastPerReactor([{ 1: 5, 2: 5 }, { 1: 4, 2: 5, 3: 9, 4: 1, 5: 1 }, {}]), [1, 4, 0])
 })

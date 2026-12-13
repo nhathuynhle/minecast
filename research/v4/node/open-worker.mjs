@@ -27,6 +27,9 @@ const CONCURRENCY = 8 // parallel Snapchain/RPC reads; hosted APIs allow ~10 req
 // filter: a follow must be a week old and the follower account a month old at the week start.
 const FOLLOW_MIN_AGE = 7n * DAY, ACCOUNT_MIN_AGE = 30n * DAY
 const weekStart = t => t - ((t / DAY + 3n) % 7n) * DAY // 1970-01-01 was a Thursday
+// From this day an account's likes and recasts count for one mining cast a day, so one old account cannot
+// lift a whole farm of casts. Earlier days keep the old count, so any node still rebuilds them identically.
+export const ONE_CAST_PER_REACTOR_FROM_DAY = 4n
 const abi = parseAbi([
   'struct Report { uint256 day; bytes32 root; uint256 totalWeight; uint256 allocated; uint256 leafCount; bytes32 sourceHash; }',
   'struct Entry { uint64 fid; address wallet; uint64 followers; uint64 engagement; bool nodeWork; bytes20 castHash; uint64 startedAt; address nodeKey; uint8 level; uint8 invites; }',
@@ -109,6 +112,26 @@ async function engagementTier(s, close, maxReactorFid) {
   return ENGAGEMENT_FLOORS.find(floor => reactors.size >= floor)
 }
 
+// Every qualifying reactor of one cast with its earliest reaction time; read in full, since each reactor is then
+// given to one cast only and an early stop would make that choice depend on read order.
+async function reactorTimes(s, close, maxReactorFid) {
+  const first = {}
+  for await (const r of reactorsOf(Number(s.fid), s.castHash)) {
+    if (r.fid !== Number(s.fid) && r.fid <= maxReactorFid && BigInt(r.at) <= close && !(first[r.fid] <= r.at)) first[r.fid] = r.at
+  }
+  return first
+}
+
+/** Engagement tiers when each reactor counts once a day: for the cast it reacted to first (ties: the earlier
+ *  session in `times` order, which is keepSessions order). `times` holds one { reactorFid: time } per session. */
+export function oneCastPerReactor(times) {
+  const owner = new Map()
+  times.forEach((reactors, i) => { for (const [fid, at] of Object.entries(reactors)) if (!(owner.get(fid)?.at <= at)) owner.set(fid, { at, i }) })
+  const counts = times.map(() => 0)
+  for (const { i } of owner.values()) counts[i]++
+  return counts.map(n => ENGAGEMENT_FLOORS.find(floor => n >= floor))
+}
+
 const sessionKey = s => `${getAddress(s.wallet)}:${s.castHash.toLowerCase()}`
 // The distributor's quorum threshold: floor(2 * total / 3) + 1.
 export const requiredWeight = total => total / 3n * 2n + total % 3n * 2n / 3n + 1n
@@ -171,10 +194,10 @@ function jsonCache(cacheDir, name) {
   return { cache, save }
 }
 
-async function fillEngagement(sessions, close, { cache, save }) {
+async function fillEngagement(sessions, close, { cache, save }, measure) {
   try {
     if (sessions.length && cache.maxReactorFid === undefined) cache.maxReactorFid = await lastFidRegisteredBy(Number(close - ACCOUNT_MIN_AGE))
-    await mapLimit(sessions, CONCURRENCY, async s => { cache[sessionKey(s)] ??= await engagementTier(s, close, cache.maxReactorFid) })
+    await mapLimit(sessions, CONCURRENCY, async s => { cache[sessionKey(s)] ??= await measure(s, close, cache.maxReactorFid) })
   } finally { save() }
 }
 
@@ -195,10 +218,13 @@ export async function collect({ client, distributor, day, launchTime, cacheDir }
   const week = weekStart(launchTime + day * DAY), tiers = jsonCache(cacheDir, `tiers-${week}`)
   await fillTiers(kept.map(s => Number(s.fid)), week, tiers)
   // A cast nobody engaged with stays in the report at weight 0, so a like seen by one node only is a one-step difference.
-  const close = launchTime + (day + 1n) * DAY, reach = jsonCache(cacheDir, `engagement-${day}`)
-  await fillEngagement(kept, close, reach)
+  const close = launchTime + (day + 1n) * DAY, oneCast = day >= ONE_CAST_PER_REACTOR_FROM_DAY
+  const reach = jsonCache(cacheDir, `${oneCast ? 'reactors' : 'engagement'}-${day}`)
+  await fillEngagement(kept, close, reach, oneCast ? reactorTimes : engagementTier)
+  const tierOf = new Map(oneCast ? oneCastPerReactor(kept.map(s => reach.cache[sessionKey(s)])).map((tier, i) => [sessionKey(kept[i]), tier])
+    : kept.map(s => [sessionKey(s), reach.cache[sessionKey(s)]]))
   const entries = await mapLimit(kept, CONCURRENCY, async s =>
-    ({ ...s, followers: tiers.cache[Number(s.fid)], engagement: reach.cache[sessionKey(s)], ...await nodeWork(read, day, s.wallet) }))
+    ({ ...s, followers: tiers.cache[Number(s.fid)], engagement: tierOf.get(sessionKey(s)), ...await nodeWork(read, day, s.wallet) }))
   return { day, launchTime, entries, sourceHash: await read('sessionsHash', [day]) }
 }
 
