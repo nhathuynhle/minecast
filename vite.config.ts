@@ -11,6 +11,7 @@ export default defineConfig({
         app: path.resolve(__dirname, "index.html"),
         ops: path.resolve(__dirname, "ops.html"),
         dashboard: path.resolve(__dirname, "dashboard.html"),
+        whitepaper: path.resolve(__dirname, "whitepaper.html"),
       },
     },
   },
