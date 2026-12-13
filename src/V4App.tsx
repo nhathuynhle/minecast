@@ -5,7 +5,7 @@ import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, A
 import { bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
-import { amountsOf, quoteEth, readV4Pool, sqrtPriceFor, withSlippage, LIQUIDITY_PUBLIC, type V4Pool } from "./lib/v4/liquidity"
+import { amountsOf, quoteEth, quoteSwap, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
 import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, readClaimable, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
@@ -64,6 +64,9 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [pool, setPool] = useState<V4Pool | null>(null)
   const [lpToken, setLpToken] = useState("")
   const [lpEth, setLpEth] = useState("")
+  const [swapBuy, setSwapBuy] = useState(true)
+  const [swapIn, setSwapIn] = useState("")
+  const [swapQuote, setSwapQuote] = useState<bigint | null>(null)
   const [nodes, setNodes] = useState<V4NodeRow[] | null>(null)
   const [bondAmount, setBondAmount] = useState("")
   const [confirmStop, setConfirmStop] = useState(false)
@@ -116,6 +119,15 @@ function ConnectedV4({ config }: { config: V4Config }) {
     return () => { sequence.current++ }
   }, [account, pendingKey, scope])
   useEffect(() => { setCastLink(load<string>(castKey) ?? "") }, [castKey])
+  // Live swap quote, 400 ms after the last keystroke; the swap itself takes a fresh one.
+  useEffect(() => {
+    setSwapQuote(null)
+    const amountIn = AMOUNT.test(swapIn.trim()) ? parseUnits(swapIn.trim(), 18) : 0n
+    if (!pool?.pool || amountIn === 0n) return
+    let current = true
+    const timer = window.setTimeout(() => void quoteSwap(client, config.token, pool, swapBuy, amountIn).then(q => { if (current) setSwapQuote(q) }, () => {}), 400)
+    return () => { current = false; clearTimeout(timer) }
+  }, [swapIn, swapBuy, pool, client, config.token])
   // Public list of the people this wallet invited; reloads when its counted total changes.
   useEffect(() => {
     setInvitees([])
@@ -189,6 +201,10 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const deadline = dayData && phase ? phaseDeadline(dayData, phase, session) : 0n
   const fresh = updated > 0 && clock - updated < 45000 && !error
   const locked = busy || Boolean(pending) || !fresh || !account
+  // Spot output at the pool price, to show how far a quote (fee included) falls below it in a thin pool.
+  const swapAmount = AMOUNT.test(swapIn.trim()) ? parseUnits(swapIn.trim(), 18) : 0n
+  const swapSpot = !pool?.pool || swapAmount === 0n ? 0n : swapBuy ? swapAmount * 10n ** 18n / (quoteEth(10n ** 18n, pool) || 1n) : quoteEth(swapAmount, pool)
+  const swapImpact = swapQuote !== null && swapSpot > 0n ? Number((swapSpot - swapQuote) * 10000n / swapSpot) / 100 : null
   // Say why "Post cast" is off; identity, eligibility and a moved distributor already show their own message.
   const postBlocker = !identity || !eligible || network?.moved || busy ? ""
     : !account ? "Connect your Farcaster wallet to start."
@@ -239,6 +255,15 @@ function ConnectedV4({ config }: { config: V4Config }) {
       const amountToken = parse(lpToken), amountEth = p.pool ? quoteEth(amountToken, p) : parse(lpEth)
       if (await transact({ kind: "addLiquidity", positions: p.positions, weth: p.weth, castFirst: p.castFirst, to: account!, amountToken, amountEth,
         ...(p.pool ? {} : { sqrtPriceX96: sqrtPriceFor(amountToken, amountEth, p.castFirst) }) })) { setLpToken(""); setLpEth("") }
+    } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
+  }
+  // The 1% minimum comes from a quote taken at the moment of the swap, never from the one shown a while ago.
+  async function swapAction(p: V4Pool) {
+    try {
+      if (!AMOUNT.test(swapIn.trim())) throw Error("Enter an amount, using up to 18 decimal places.")
+      const amountIn = parseUnits(swapIn.trim(), 18)
+      const minOut = withSlippage(await quoteSwap(client, config.token, p, swapBuy, amountIn))
+      if (await transact({ kind: "swap", router: p.router, weth: p.weth, buy: swapBuy, to: account!, amountIn, minOut })) setSwapIn("")
     } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
   }
   async function amountAction(kind: "stake" | "withdraw") {
@@ -396,7 +421,16 @@ function ConnectedV4({ config }: { config: V4Config }) {
         <Card title="TOKENCAST ($CAST)" help={() => setGuide("token")}><div className="v4-reward">{account ? tokens(network.balance) : "—"} <small>in your wallet</small></div>
           <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">21,000,000</Stat></dl>
           <a href={`${explorer}/token/${config.token}${account ? `?a=${account}` : ""}`} target="_blank" rel="noreferrer">View token on explorer <ExternalLink size={14} /></a></Card>
-        {pool && (LIQUIDITY_PUBLIC || account?.toLowerCase() === pool.devWallet.toLowerCase()) && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
+        {pool?.pool && <Card title="Swap">
+          <div className="v4-actions"><Button secondary={!swapBuy} onClick={() => setSwapBuy(true)}>Buy CAST</Button><Button secondary={swapBuy} onClick={() => setSwapBuy(false)}>Sell CAST</Button></div>
+          <label>{swapBuy ? "ETH to spend" : "CAST to sell"}<input inputMode="decimal" placeholder="0.00" value={swapIn} onChange={e => setSwapIn(e.target.value.replace(",", "."))} /></label>
+          {swapQuote !== null && <p className="v4-muted">You get about {tokens(swapQuote, swapBuy ? 0 : 6)} {swapBuy ? "CAST" : "ETH"}, at least {tokens(withSlippage(swapQuote), swapBuy ? 0 : 6)}.
+            {swapImpact !== null && swapImpact >= 2 ? ` Price impact ${swapImpact.toFixed(1)}%: the pool is small, so this trade moves the price.` : ""}</p>}
+          {!swapBuy && <p className="v4-muted">In your wallet: {tokens(network.balance)} CAST.</p>}
+          <Button disabled={locked || swapQuote === null} onClick={() => void swapAction(pool)}>{swapBuy ? "Buy CAST" : "Sell CAST"}</Button>
+          <p className="v4-muted">Trades go through the CAST/ETH pool on Uniswap v3 and pay its 1% fee. A trade fails rather than fill more than 1% below the quote.</p></Card>}
+        {/* Anyone may add liquidity once the pool exists; only the dev wallet sees the form that opens it and sets the first price. */}
+        {pool && (pool.pool || account?.toLowerCase() === pool.devWallet.toLowerCase()) && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
           <dl className="v4-stats"><Stat label="Pool CAST">{tokens(pool.poolToken, 0)}</Stat><Stat label="Pool ETH">{tokens(pool.poolEth, 4)}</Stat>
             <Stat label="ETH per 1M CAST">{tokens(quoteEth(10n ** 24n, pool), 6)}</Stat>
             <Stat label="Your share">{pool.liquidity > 0n ? (Number(pool.mine.reduce((sum, m) => sum + m.liquidity, 0n) * 100000n / pool.liquidity) / 1000).toFixed(3) : "0"}%</Stat></dl>
