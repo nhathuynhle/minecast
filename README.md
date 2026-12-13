@@ -7,7 +7,7 @@
 ## ⚡ Core Highlights
 
 - **24-Hour Cast Sessions**: Users post a cast on Farcaster to unlock one 24-hour token drip session. Once the timer expires, another verified cast is required.
-- **21 Billion Hard Cap**: Hard-coded ceiling of **21,000,000,000 $TOKENCAST** on Base — no additional minting. The only premine is 21,000,000 $CAST (0.1%) for the developer: 1,000,000 bonds the first node, 10,000,000 protects the project in its early days and will later be burned or airdropped to the community, and 10,000,000 goes to DEX liquidity.
+- **21 Billion Hard Cap**: Hard-coded ceiling of **21,000,000,000 $TOKENCAST** on Base — no additional minting. The only premine is 21,000,000 $CAST (0.1%) for the developer: 1,000,000 bonds the first node, and 20,000,000 protects the project in its early days and will later be burned or airdropped to the community.
 - **Bitcoin-like halving schedule**: Era 0 starts around 386.029411 $TOKENCAST per daily session at the 100,000-miner target. Halving occurs every 272 days, not when more miners arrive, targeting ~99% planned issuance in about five years.
 - **Squad & Referral System**:
   - **Follower weight**: verified Farcaster followers determine a 1× to 100× creator weight in the daily pool. The onchain contract independently caps a wallet at the 100× benchmark per 24-hour claim window.

@@ -13,7 +13,7 @@ These are fixed in `TokenCastOpenV4` and can never be changed by anyone, includi
 - Balances. No contract can move tokens out of a wallet or out of a staker's principal.
 - There is no pause, no blacklist and no admin key. The deployment key loses all powers when `finalizeDistributor` runs.
 
-The developer premine itself is not locked by any contract. The developer has committed to use it this way: 1,000,000 bonds the first node; 10,000,000 is held to protect the project in its early days and will later be burned or airdropped to the community; 10,000,000 is set aside for DEX liquidity.
+The developer premine itself is not locked by any contract. The developer has committed to use it this way: 1,000,000 bonds the first node, and 20,000,000 is held to protect the project in its early days and will later be burned or airdropped to the community.
 
 ## 2. What stakers can change
 
