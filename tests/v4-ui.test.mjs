@@ -132,3 +132,22 @@ test('liquidity (Uniswap V3): price math, full-range mint with refund, whole wit
   const feesOnly = actionCall(config, { kind: 'removeLiquidity', positions: v3.positions, castFirst, to, id: 7n, liquidity: 0n, minToken: 0n, minEth: 0n })
   assert.equal(decode(feesOnly.args[0][0]).functionName, 'collect') // the manager rejects a zero decrease
 })
+test('swap (Uniswap V3): buy sends ETH for CAST, sell unwraps WETH to the seller, both behind a real minimum and a deadline', async () => {
+  const lp = await loadModule('src/lib/v4/liquidity.ts')
+  const { decodeFunctionData } = await import('viem')
+  const v3 = lp.UNISWAP_V3[8453], to = '0x' + '7'.repeat(40)
+  assert.ok(lp.UNISWAP_V3[84532].router !== v3.router && lp.UNISWAP_V3[84532].quoter !== v3.quoter)
+  const decode = data => decodeFunctionData({ abi: lp.swapRouterAbi, data })
+  const buy = actionCall(config, { kind: 'swap', router: v3.router, weth: v3.weth, buy: true, to, amountIn: 5n, minOut: 9n })
+  assert.deepEqual([buy.address, buy.functionName, buy.value, buy.label], [v3.router, 'multicall', 5n, 'Buy CAST'])
+  assert.ok(buy.args[0] > BigInt(Math.floor(Date.now() / 1000))) // a held transaction expires
+  const [b] = buy.args[1].map(decode), bp = b.args[0]
+  assert.deepEqual([b.functionName, bp.tokenIn, bp.tokenOut, bp.recipient, bp.amountIn, bp.amountOutMinimum, bp.fee, bp.sqrtPriceLimitX96],
+    ['exactInputSingle', v3.weth, config.token, to, 5n, 9n, lp.FEE, 0n])
+  const sell = actionCall(config, { kind: 'swap', router: v3.router, weth: v3.weth, buy: false, to, amountIn: 7n, minOut: 3n })
+  assert.deepEqual([sell.value, sell.label], [undefined, 'Sell CAST'])
+  const [s, unwrap] = sell.args[1].map(decode)
+  assert.deepEqual([s.args[0].tokenIn, s.args[0].tokenOut, s.args[0].recipient, s.args[0].amountOutMinimum], [config.token, v3.weth, '0x0000000000000000000000000000000000000002', 3n])
+  assert.deepEqual([unwrap.functionName, unwrap.args[0], unwrap.args[1]], ['unwrapWETH9', 3n, to]) // the router pays out the WETH it kept
+  assert.throws(() => actionCall(config, { kind: 'swap', router: v3.router, weth: v3.weth, buy: true, to, amountIn: 5n, minOut: 0n })) // no zero minimum
+})
