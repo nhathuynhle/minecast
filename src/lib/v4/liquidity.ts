@@ -3,13 +3,13 @@ import { tokenAbi } from "./abi"
 import { type V4Config } from "./config"
 
 /** Official Uniswap V3 on Base and Base Sepolia (developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments). */
-export const UNISWAP_V3: Partial<Record<number, { factory: Address; positions: Address; weth: Address }>> = {
-  8453: { factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", positions: "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1", weth: "0x4200000000000000000000000000000000000006" },
-  84532: { factory: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24", positions: "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2", weth: "0x4200000000000000000000000000000000000006" },
+export const UNISWAP_V3: Partial<Record<number, { factory: Address; positions: Address; weth: Address; router: Address; quoter: Address }>> = {
+  8453: { factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", positions: "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1", weth: "0x4200000000000000000000000000000000000006",
+    router: "0x2626664c2603336E57B271c5C0b26F421741e481", quoter: "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a" },
+  84532: { factory: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24", positions: "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2", weth: "0x4200000000000000000000000000000000000006",
+    router: "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4", quoter: "0xC5290058841028F1614F3A6F0F5816cAd0df5E27" },
 }
 /** One pool: the 1% fee tier (tick spacing 200) and the full price range, so a position needs no upkeep. */
-/** shortcut: while false, only the token's dev wallet sees the liquidity card; set true to open it to everyone. */
-export const LIQUIDITY_PUBLIC = false
 export const FEE = 10_000
 export const TICK_LOWER = -887_200
 export const TICK_UPPER = 887_200
@@ -38,7 +38,7 @@ const poolAbi = parseAbi([
 
 export type V4Position = { id: bigint; liquidity: bigint; token: bigint; eth: bigint }
 /** castFirst: CAST sorts before WETH, so it is the pool's token0. sqrtPriceX96 is 0 until the pool exists. */
-export type V4Pool = { positions: Address; weth: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; liquidity: bigint
+export type V4Pool = { positions: Address; weth: Address; router: Address; quoter: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; liquidity: bigint
   poolToken: bigint; poolEth: bigint; mine: V4Position[]; devWallet: Address }
 
 export const withSlippage = (amount: bigint) => amount * 99n / 100n // 1% below, so a moving price cannot fill far off
@@ -73,7 +73,7 @@ export async function readV4Pool(client: PublicClient, config: V4Config, account
   const [poolAddress, devWallet] = await Promise.all([
     client.readContract({ address: v3.factory, abi: factoryAbi, functionName: "getPool", args: [config.token, v3.weth, FEE] }),
     client.readContract({ address: config.token, abi: tokenAbi, functionName: "devWallet" }) as Promise<Address>])
-  const empty = { positions: v3.positions, weth: v3.weth, castFirst, devWallet, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
+  const empty = { positions: v3.positions, weth: v3.weth, router: v3.router, quoter: v3.quoter, castFirst, devWallet, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
   if (poolAddress === zeroAddress) return empty
   const balance = (token: Address) => client.readContract({ address: token, abi: tokenAbi, functionName: "balanceOf", args: [poolAddress] }) as Promise<bigint>
   const [[sqrtPriceX96], liquidity, poolToken, poolEth] = await Promise.all([
@@ -99,7 +99,7 @@ export async function readV4Pool(client: PublicClient, config: V4Config, account
   return { ...pool, mine }
 }
 
-const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 20 * 60) // a held transaction cannot fill much later
+export const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 20 * 60) // a held transaction cannot fill much later
 
 /** Opens (if `sqrtPriceX96` is given) and adds a full-range position; ETH is wrapped by the manager and the unused part refunded. */
 export function addCalls(cast: Address, a: { weth: Address; castFirst: boolean; to: Address; amountToken: bigint; amountEth: bigint; sqrtPriceX96?: bigint }): Hex[] {
@@ -124,4 +124,30 @@ export function withdrawCalls(cast: Address, a: { castFirst: boolean; to: Addres
     encodeFunctionData({ abi: positionsAbi, functionName: "sweepToken", args: [cast, 0n, a.to] }),
     encodeFunctionData({ abi: positionsAbi, functionName: "burn", args: [a.id] }),
   ]
+}
+
+// SwapRouter02 and QuoterV2 (Uniswap swap-router-contracts): a multicall with a deadline, one exact-input hop through this pool.
+export const swapRouterAbi = parseAbi([
+  "function multicall(uint256 deadline, bytes[] data) payable returns (bytes[] results)",
+  "function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)",
+  "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+])
+const quoterAbi = parseAbi([
+  "function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)",
+])
+/** SwapRouter02's ADDRESS_THIS: the router keeps the WETH it receives so it can unwrap it to the seller. */
+const ROUTER_HOLDS: Address = "0x0000000000000000000000000000000000000002"
+
+/** What `amountIn` buys right now, fee and price impact included (QuoterV2 runs the real swap and reverts it). */
+export async function quoteSwap(client: PublicClient, cast: Address, p: Pick<V4Pool, "quoter" | "weth">, buy: boolean, amountIn: bigint) {
+  const [tokenIn, tokenOut] = buy ? [p.weth, cast] : [cast, p.weth]
+  const { result } = await client.simulateContract({ address: p.quoter, abi: quoterAbi, functionName: "quoteExactInputSingle",
+    args: [{ tokenIn, tokenOut, amountIn, fee: FEE, sqrtPriceLimitX96: 0n }] })
+  return result[0]
+}
+/** Buy: ETH (wrapped by the router) for CAST to `to`. Sell: CAST for WETH kept by the router, unwrapped to `to`; `minOut` guards both. */
+export function swapCalls(cast: Address, a: { weth: Address; buy: boolean; to: Address; amountIn: bigint; minOut: bigint }): Hex[] {
+  const swap = (recipient: Address) => encodeFunctionData({ abi: swapRouterAbi, functionName: "exactInputSingle", args: [{
+    tokenIn: a.buy ? a.weth : cast, tokenOut: a.buy ? cast : a.weth, fee: FEE, recipient, amountIn: a.amountIn, amountOutMinimum: a.minOut, sqrtPriceLimitX96: 0n }] })
+  return a.buy ? [swap(a.to)] : [swap(ROUTER_HOLDS), encodeFunctionData({ abi: swapRouterAbi, functionName: "unwrapWETH9", args: [a.minOut, a.to] })]
 }

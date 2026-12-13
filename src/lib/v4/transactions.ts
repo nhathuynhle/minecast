@@ -4,7 +4,7 @@ import { ethereumProviderForChain } from "../farcaster"
 import { tokenAbi, distributorAbi, stakingAbi, daoAbi, governorAbi, registryAbi } from "./abi"
 import { type V4Config } from "./config"
 import { verifyV4 } from "./read"
-import { addCalls, positionsAbi, withdrawCalls } from "./liquidity"
+import { addCalls, deadline, positionsAbi, swapCalls, swapRouterAbi, withdrawCalls } from "./liquidity"
 
 export type V4Action =
   | { kind: "claim" | "activateDay"; day: bigint }
@@ -15,6 +15,7 @@ export type V4Action =
   | { kind: "exitNode" | "withdrawNode"; key: Address }
   | { kind: "addLiquidity"; positions: Address; weth: Address; castFirst: boolean; to: Address; amountToken: bigint; amountEth: bigint; sqrtPriceX96?: bigint }
   | { kind: "removeLiquidity"; positions: Address; castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }
+  | { kind: "swap"; router: Address; weth: Address; buy: boolean; to: Address; amountIn: bigint; minOut: bigint }
   | { kind: "revokeApproval" | "openVote" | "buyBoost" }
   | { kind: "claimStake" | "finalizeEpoch" | "sweepEpoch"; epoch: bigint }
   | { kind: "vote"; month: bigint; yes: boolean }
@@ -55,6 +56,11 @@ export function actionCall(config: V4Config, action: V4Action): { address: Addre
       args: [addCalls(config.token, action)], label: action.sqrtPriceX96 ? "Open the pool" : "Add liquidity" }
     case "removeLiquidity": return { address: action.positions, abi: positionsAbi as Abi, functionName: "multicall",
       args: [withdrawCalls(config.token, action)], label: "Withdraw liquidity" }
+    case "swap":
+      // A swap always carries a real minimum output from a fresh quote; zero would hand the trade to any sandwich bot.
+      if (action.amountIn <= 0n || action.minOut <= 0n) throw Error("Enter an amount greater than zero.")
+      return { address: action.router, abi: swapRouterAbi as Abi, functionName: "multicall", value: action.buy ? action.amountIn : undefined,
+        args: [deadline(), swapCalls(config.token, action)], label: action.buy ? "Buy CAST" : "Sell CAST" }
     case "buyBoost": return { address: config.token, abi: tokenAbi, functionName: "buyBoostLevel", args: [], label: "Burn for the next boost level" }
     case "revokeApproval": return { address: config.token, abi: tokenAbi, functionName: "approve", args: [config.staking, 0n], label: "Remove staking approval" }
     case "claimStake": return { ...staking, functionName: "claim", args: [action.epoch], label: "Staking reward" }
@@ -82,6 +88,7 @@ export function friendlyV4Error(error: unknown): string {
   if (/InvalidPhase|InvalidRound|InvalidVote|NothingToClaim|AlreadyClaimed/i.test(message)) return "The onchain state changed or this action is not available yet. Refresh and try again."
   if (/InvalidSession/.test(message)) return "This wallet already mined today, or the cast was used for an earlier day. Post a new cast for today."
   if (/Locked/i.test(message)) return "Your stake has not completed its 30-day lock."
+  if (/Too little received/i.test(message)) return "The price moved more than 1% since the quote. Check the new quote and try again."
   if (/GovernorAlreadyCastVote/.test(message)) return "This wallet has already voted on that proposal."
   if (/GovernorUnexpectedProposalState|GovernorNonexistentProposal/.test(message)) return "The proposal is not in the right state for that action. Refresh and try again."
   if (/fetch|HTTP|timeout|timed out|429|503/i.test(message)) return "Network data is temporarily unavailable. Refresh to try again."
@@ -144,18 +151,19 @@ export async function executeV4Action(client: PublicClient, config: V4Config, ac
       if (action.amountToken <= 0n || action.amountEth <= 0n) throw Error("Enter an amount greater than zero.")
       if (action.amountEth > await client.getBalance({ address: account })) throw Error("Not enough ETH in your wallet for this deposit and its fee.")
     }
+    if (action.kind === "swap" && action.buy && action.amountIn > await client.getBalance({ address: account })) throw Error("Not enough ETH in your wallet for this swap and its fee.")
     const bond = action.kind === "addBond" || action.kind === "registerNode"
-    if (action.kind === "stake" || bond || action.kind === "addLiquidity") {
-      const amount = action.kind === "addLiquidity" ? action.amountToken : action.amount
+    if (action.kind === "stake" || bond || action.kind === "addLiquidity" || (action.kind === "swap" && !action.buy)) {
+      const amount = action.kind === "addLiquidity" ? action.amountToken : action.kind === "swap" ? action.amountIn : action.amount
       if (amount <= 0n) throw Error("Enter an amount greater than zero.")
-      const spender = action.kind === "addLiquidity" ? action.positions : bond ? config.registry : config.staking
+      const spender = action.kind === "addLiquidity" ? action.positions : action.kind === "swap" ? action.router : bond ? config.registry : config.staking
       const [balance, allowance] = await Promise.all([
         client.readContract({ address: config.token, abi: tokenAbi, functionName: "balanceOf", args: [account] }),
         client.readContract({ address: config.token, abi: tokenAbi, functionName: "allowance", args: [account, spender] }),
       ])
       if (amount > balance) throw Error("The amount exceeds your onchain balance.")
       if (allowance < amount && !await send({ address: config.token, abi: tokenAbi, functionName: "approve", args: [spender, amount],
-        label: action.kind === "addLiquidity" ? "Exact liquidity approval" : bond ? "Exact node bond approval" : "Exact staking approval" })) return false
+        label: action.kind === "addLiquidity" ? "Exact liquidity approval" : action.kind === "swap" ? "Exact swap approval" : bond ? "Exact node bond approval" : "Exact staking approval" })) return false
     }
     return await send(call)
   } catch (error) {
