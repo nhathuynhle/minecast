@@ -1,9 +1,10 @@
 type MiniSdk = {
   isInMiniApp: () => Promise<boolean>
-  context: Promise<{ user?: { fid?: number; username?: string } }>
+  context: Promise<{ user?: { fid?: number; username?: string }; client?: { added?: boolean } }>
   actions: {
     ready: () => Promise<void>
     composeCast: (opts: { text?: string; embeds?: [string]; close?: boolean }) => Promise<{ cast: { hash: string } | null } | undefined>
+    addMiniApp: () => Promise<unknown>
   }
   quickAuth?: { getToken: (options?: { force?: string }) => Promise<{ token: string }> }
   wallet?: {
@@ -15,6 +16,7 @@ type MiniSdk = {
 export type FarcasterIdentity = {
   fid: number
   username: string
+  added?: boolean // MineCast is already in the user's Farcaster apps
 }
 
 export type EthereumProvider = {
@@ -56,7 +58,14 @@ export async function bootFarcaster(): Promise<FarcasterIdentity | null> {
   const ctx = await withTimeout(sdk.context, 1500, {})
   const fid = Number(ctx.user?.fid)
   const username = ctx.user?.username
-  return Number.isSafeInteger(fid) && fid > 0 && username ? { fid, username } : null
+  return Number.isSafeInteger(fid) && fid > 0 && username ? { fid, username, added: ctx.client?.added === true } : null
+}
+
+// The client shows its own add prompt; a decline or a refused manifest both come back as false.
+export async function addMiniApp(): Promise<boolean> {
+  const sdk = await loadSdk()
+  if (!sdk) return false
+  try { await sdk.actions.addMiniApp(); return true } catch { return false }
 }
 
 export async function composeOnFarcaster(
