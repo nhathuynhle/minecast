@@ -277,7 +277,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   async function shareInvite() {
     if (!account) return
     const link = `${window.location.origin}/?ref=${account}`
-    const shared = await composeOnFarcaster("I'm mining $CAST on MineCast. Come mine with me!", link)
+    const shared = await composeOnFarcaster("No reason to cast lately? Here's one: your casts can mine $CAST.\n\nThe more real people react to a cast, the more it earns, every day on Base. Good posts get rewarded and Farcaster gets better for everyone.\n\nCome mine with me 👇", link)
     if (shared.status === "posted") return setInviteNote("Invite posted")
     if (shared.status !== "unavailable") return
     try { await navigator.clipboard.writeText(link); setInviteNote("Invite link copied") } catch { setInviteNote(link) }
