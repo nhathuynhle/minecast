@@ -17,6 +17,7 @@ export type V4Action =
   | { kind: "removeLiquidity"; positions: Address; castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }
   | { kind: "swap"; router: Address; weth: Address; buy: boolean; to: Address; amountIn: bigint; minOut: bigint }
   | { kind: "revokeApproval" | "openVote" | "buyBoost" }
+  | { kind: "burn"; amount: bigint }
   | { kind: "claimStake" | "finalizeEpoch" | "sweepEpoch"; epoch: bigint }
   | { kind: "vote"; month: bigint; yes: boolean }
   | { kind: "settleVote" | "claimAirdrop" | "releaseAirdrop"; month: bigint }
@@ -62,6 +63,9 @@ export function actionCall(config: V4Config, action: V4Action): { address: Addre
       return { address: action.router, abi: swapRouterAbi as Abi, functionName: "multicall", value: action.buy ? action.amountIn : undefined,
         args: [deadline(), swapCalls(config.token, action)], label: action.buy ? "Buy CAST" : "Sell CAST" }
     case "buyBoost": return { address: config.token, abi: tokenAbi, functionName: "buyBoostLevel", args: [], label: "Burn for the next boost level" }
+    case "burn":
+      if (action.amount <= 0n) throw Error("Enter an amount greater than zero.")
+      return { address: config.token, abi: tokenAbi, functionName: "burn", args: [action.amount], label: "Burn CAST" }
     case "revokeApproval": return { address: config.token, abi: tokenAbi, functionName: "approve", args: [config.staking, 0n], label: "Remove staking approval" }
     case "claimStake": return { ...staking, functionName: "claim", args: [action.epoch], label: "Staking reward" }
     case "finalizeEpoch": return { ...staking, functionName: "finalizeEpoch", args: [action.epoch], label: "Prepare staking rewards" }
