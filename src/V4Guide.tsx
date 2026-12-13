@@ -13,7 +13,7 @@ const ENGAGEMENT: [string, string][] = [["None", "×0"], ["1", "×1"], ["4", "×
 const CONTENTS: [GuideSection, string][] = [["mining", "Mining"], ["rewards", "Rewards"], ["claims", "Claims"], ["invites", "Invites"],
   ["boost", "Burn boost"], ["network", "Validators"], ["staking", "Staking"], ["votes", "Monthly vote"], ["treasury", "Treasury"], ["token", "Token"]]
 
-export function V4Guide({ section, onClose }: { section: GuideSection | "top"; onClose: () => void }) {
+export function V4Guide({ section, onClose, closeLabel = "Back" }: { section: GuideSection | "top"; onClose: () => void; closeLabel?: string }) {
   useEffect(() => {
     const target = section === "top" ? null : document.getElementById(`guide-${section}`)
     if (target) target.scrollIntoView({ block: "start" }); else window.scrollTo(0, 0)
@@ -21,7 +21,7 @@ export function V4Guide({ section, onClose }: { section: GuideSection | "top"; o
   const Part = ({ id, title, children }: { id: GuideSection; title: string; children: ReactNode }) =>
     <section id={`guide-${id}`} className="v4-guide-part"><h3>{title}</h3>{children}</section>
   return <article className="v4-card v4-guide">
-    <button type="button" className="v4-back" onClick={onClose}><ArrowLeft size={17} />Back</button>
+    <button type="button" className="v4-back" onClick={onClose}><ArrowLeft size={17} />{closeLabel}</button>
     <h2>MineCast whitepaper</h2>
     <p className="v4-lede">Post on Farcaster once a day, get a share of that day's new $CAST. Independent nodes check the work; stakers govern the rest.</p>
     <nav className="v4-chips" aria-label="Whitepaper sections">{CONTENTS.map(([id, label]) =>
