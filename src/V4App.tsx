@@ -64,6 +64,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [node, setNode] = useState<V4Node | null>(null)
   const [pool, setPool] = useState<V4Pool | null>(null)
   const [lpToken, setLpToken] = useState("")
+  const [burnAmount, setBurnAmount] = useState("")
   const [lpEth, setLpEth] = useState("")
   const [swapBuy, setSwapBuy] = useState(true)
   const [swapIn, setSwapIn] = useState("")
@@ -423,6 +424,10 @@ function ConnectedV4({ config }: { config: V4Config }) {
       {tab === "token" && <>
         <Card title="TOKENCAST ($CAST)" help={() => setGuide("token")}><div className="v4-reward">{account ? tokens(network.balance) : "—"} <small>in your wallet</small></div>
           <dl className="v4-stats"><Stat label="Total supply">{tokens(network.totalSupply, 0)}</Stat><Stat label="Lifetime minted">{tokens(network.cumulativeMinted, 0)}</Stat><Stat label="Lifetime maximum">21,000,000,000</Stat><Stat label="Dev premine">21,000,000</Stat></dl>
+          <details><summary>Burn CAST</summary>
+            <label>CAST to burn<input inputMode="decimal" placeholder="0.00" value={burnAmount} onChange={e => setBurnAmount(e.target.value.replace(",", "."))} /></label>
+            <Button secondary disabled={locked || !AMOUNT.test(burnAmount.trim())} onClick={() => void transact({ kind: "burn", amount: parseUnits(burnAmount.trim(), 18) }).then(done => { if (done) setBurnAmount("") })}>Burn permanently</Button>
+            <p className="v4-muted">Burned CAST is destroyed and lowers the total supply. This cannot be undone, and it does not count toward the burn boost, which burns 1,000,000 at once on the Mine tab.</p></details>
           <a href={`${explorer}/token/${config.token}${account ? `?a=${account}` : ""}`} target="_blank" rel="noreferrer">View token on explorer <ExternalLink size={14} /></a></Card>
         {pool?.pool && <Card title="Swap">
           <div className="v4-actions"><Button secondary={!swapBuy} onClick={() => setSwapBuy(true)}>Buy CAST</Button><Button secondary={swapBuy} onClick={() => setSwapBuy(false)}>Sell CAST</Button></div>
