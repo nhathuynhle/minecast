@@ -6,12 +6,14 @@ MineCast is run by its stakers. No person, company or key, including the founder
 
 These are fixed in `TokenCastOpenV4` and can never be changed by anyone, including a successful vote:
 
-- Token: TOKENCAST, ticker $CAST. Maximum supply: 21,000,000,000 CAST. Developer premine: 2,100,000.
+- Token: TOKENCAST, ticker $CAST. Maximum supply: 21,000,000,000 CAST. Developer premine: 21,000,000 (0.1%), minted once at deploy.
 - Mining emission: 0.5% of the remaining mining budget per day, with lifetime and per-day caps.
 - Burn boost: levels 1–9. Each level costs 1,000,000 CAST (burned) and unlocks once L × 10% of the mining budget has been released. Each level adds +0.2 to weight and to the per-wallet daily cap. Burn is the only boost that goes past the ×100 base cap, up to a hard ×200 ceiling.
 - Invite boost: a wallet may name its inviter once, when it opens a session itself. An invite counts once per invitee Farcaster account, at its first rewarded day with at least 100 followers. Each counted invite adds +0.1 to the inviter's weight for sessions opened afterwards, up to 10 invites (×2), inside the ×100 base cap.
 - Balances. No contract can move tokens out of a wallet or out of a staker's principal.
 - There is no pause, no blacklist and no admin key. The deployment key loses all powers when `finalizeDistributor` runs.
+
+The developer premine itself is not locked by any contract. The developer has committed to use it this way: 1,000,000 bonds the first node; 10,000,000 is held to protect the project in its early days and will later be burned or airdropped to the community; 10,000,000 is set aside for DEX liquidity.
 
 ## 2. What stakers can change
 
