@@ -4,7 +4,7 @@ import { ethereumProviderForChain } from "../farcaster"
 import { tokenAbi, distributorAbi, stakingAbi, daoAbi, governorAbi, registryAbi } from "./abi"
 import { type V4Config } from "./config"
 import { verifyV4 } from "./read"
-import { addCalls, deadline, positionsAbi, swapCalls, swapRouterAbi, withdrawCalls } from "./liquidity"
+import { addCalls, castOnlyMint, deadline, positionsAbi, swapCalls, swapRouterAbi, withdrawCalls } from "./liquidity"
 
 export type V4Action =
   | { kind: "claim" | "activateDay"; day: bigint }
@@ -16,6 +16,7 @@ export type V4Action =
   | { kind: "addLiquidity"; positions: Address; weth: Address; castFirst: boolean; to: Address; amountToken: bigint; amountEth: bigint; sqrtPriceX96?: bigint }
   | { kind: "removeLiquidity"; positions: Address; castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }
   | { kind: "swap"; router: Address; weth: Address; buy: boolean; to: Address; amountIn: bigint; minOut: bigint }
+  | { kind: "addCastOnly"; positions: Address; weth: Address; castFirst: boolean; to: Address; amountToken: bigint; tickLower: number; tickUpper: number }
   | { kind: "revokeApproval" | "openVote" | "buyBoost" }
   | { kind: "burn"; amount: bigint }
   | { kind: "claimStake" | "finalizeEpoch" | "sweepEpoch"; epoch: bigint }
@@ -62,6 +63,9 @@ export function actionCall(config: V4Config, action: V4Action): { address: Addre
       if (action.amountIn <= 0n || action.minOut <= 0n) throw Error("Enter an amount greater than zero.")
       return { address: action.router, abi: swapRouterAbi as Abi, functionName: "multicall", value: action.buy ? action.amountIn : undefined,
         args: [deadline(), swapCalls(config.token, action)], label: action.buy ? "Buy CAST" : "Sell CAST" }
+    case "addCastOnly":
+      if (action.amountToken <= 0n) throw Error("Enter an amount greater than zero.")
+      return { address: action.positions, abi: positionsAbi as Abi, functionName: "mint", args: [castOnlyMint(config.token, action)], label: "Add CAST only" }
     case "buyBoost": return { address: config.token, abi: tokenAbi, functionName: "buyBoostLevel", args: [], label: "Burn for the next boost level" }
     case "burn":
       if (action.amount <= 0n) throw Error("Enter an amount greater than zero.")
@@ -157,17 +161,18 @@ export async function executeV4Action(client: PublicClient, config: V4Config, ac
     }
     if (action.kind === "swap" && action.buy && action.amountIn > await client.getBalance({ address: account })) throw Error("Not enough ETH in your wallet for this swap and its fee.")
     const bond = action.kind === "addBond" || action.kind === "registerNode"
-    if (action.kind === "stake" || bond || action.kind === "addLiquidity" || (action.kind === "swap" && !action.buy)) {
-      const amount = action.kind === "addLiquidity" ? action.amountToken : action.kind === "swap" ? action.amountIn : action.amount
+    const lp = action.kind === "addLiquidity" || action.kind === "addCastOnly"
+    if (action.kind === "stake" || bond || lp || (action.kind === "swap" && !action.buy)) {
+      const amount = lp ? action.amountToken : action.kind === "swap" ? action.amountIn : action.amount
       if (amount <= 0n) throw Error("Enter an amount greater than zero.")
-      const spender = action.kind === "addLiquidity" ? action.positions : action.kind === "swap" ? action.router : bond ? config.registry : config.staking
+      const spender = lp ? action.positions : action.kind === "swap" ? action.router : bond ? config.registry : config.staking
       const [balance, allowance] = await Promise.all([
         client.readContract({ address: config.token, abi: tokenAbi, functionName: "balanceOf", args: [account] }),
         client.readContract({ address: config.token, abi: tokenAbi, functionName: "allowance", args: [account, spender] }),
       ])
       if (amount > balance) throw Error("The amount exceeds your onchain balance.")
       if (allowance < amount && !await send({ address: config.token, abi: tokenAbi, functionName: "approve", args: [spender, amount],
-        label: action.kind === "addLiquidity" ? "Exact liquidity approval" : action.kind === "swap" ? "Exact swap approval" : bond ? "Exact node bond approval" : "Exact staking approval" })) return false
+        label: lp ? "Exact liquidity approval" : action.kind === "swap" ? "Exact swap approval" : bond ? "Exact node bond approval" : "Exact staking approval" })) return false
     }
     return await send(call)
   } catch (error) {

@@ -36,9 +36,9 @@ const poolAbi = parseAbi([
   "function liquidity() view returns (uint128)",
 ])
 
-export type V4Position = { id: bigint; liquidity: bigint; token: bigint; eth: bigint }
+export type V4Position = { id: bigint; liquidity: bigint; token: bigint; eth: bigint; tickLower: number; tickUpper: number }
 /** castFirst: CAST sorts before WETH, so it is the pool's token0. sqrtPriceX96 is 0 until the pool exists. */
-export type V4Pool = { positions: Address; weth: Address; router: Address; quoter: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; liquidity: bigint
+export type V4Pool = { positions: Address; weth: Address; router: Address; quoter: Address; pool: Address | null; castFirst: boolean; sqrtPriceX96: bigint; tick: number; liquidity: bigint
   poolToken: bigint; poolEth: bigint; mine: V4Position[]; devWallet: Address }
 
 export const withSlippage = (amount: bigint) => amount * 99n / 100n // 1% below, so a moving price cannot fill far off
@@ -54,11 +54,26 @@ export function sqrtPriceFor(amountToken: bigint, amountEth: bigint, castFirst: 
   const [amount0, amount1] = castFirst ? [amountToken, amountEth] : [amountEth, amountToken]
   return sqrt(amount1 * 2n ** 192n / amount0)
 }
-/** Token and ETH held by a full-range position at the current price (the range edges are negligibly far). */
-export function amountsOf(liquidity: bigint, p: Pick<V4Pool, "sqrtPriceX96" | "castFirst">) {
+// shortcut: floating-point sqrt(1.0001^tick) * 2^96; close enough for display and 1% minimums, exact TickMath is not needed.
+const sqrtAtTick = (tick: number) => BigInt(Math.floor(Math.sqrt(1.0001 ** tick) * 2 ** 96))
+const FULL_RANGE = { tickLower: TICK_LOWER, tickUpper: TICK_UPPER }
+/** Token and ETH held by `liquidity` between two ticks at the current price; full range (edges negligibly far) by default. */
+export function amountsOf(liquidity: bigint, p: Pick<V4Pool, "sqrtPriceX96" | "castFirst">, range: { tickLower: number; tickUpper: number } = FULL_RANGE) {
   if (p.sqrtPriceX96 === 0n) return { token: 0n, eth: 0n }
-  const amount0 = liquidity * Q96 / p.sqrtPriceX96, amount1 = liquidity * p.sqrtPriceX96 / Q96
+  let amount0 = liquidity * Q96 / p.sqrtPriceX96, amount1 = liquidity * p.sqrtPriceX96 / Q96
+  if (range.tickLower !== TICK_LOWER || range.tickUpper !== TICK_UPPER) {
+    const a = sqrtAtTick(range.tickLower), b = sqrtAtTick(range.tickUpper)
+    const s = p.sqrtPriceX96 < a ? a : p.sqrtPriceX96 > b ? b : p.sqrtPriceX96
+    amount0 = liquidity * Q96 * (b - s) / (s * b); amount1 = liquidity * (s - a) / Q96
+  }
   return p.castFirst ? { token: amount0, eth: amount1 } : { token: amount1, eth: amount0 }
+}
+/** About 100x of price (46,000 ticks) beyond the first tick past today's, on the side buyers push the price to:
+ *  a position there holds CAST only until buyers take it, like a launch curve, and needs no ETH. */
+export const CAST_ONLY_SPAN = 46_000
+export function castOnlyRange(tick: number, castFirst: boolean) {
+  const edge = Math.floor(tick / 200) * 200
+  return castFirst ? { tickLower: edge + 200, tickUpper: edge + 200 + CAST_ONLY_SPAN } : { tickLower: edge - CAST_ONLY_SPAN, tickUpper: edge }
 }
 function sqrt(value: bigint) {
   if (value < 2n) return value
@@ -73,14 +88,14 @@ export async function readV4Pool(client: PublicClient, config: V4Config, account
   const [poolAddress, devWallet] = await Promise.all([
     client.readContract({ address: v3.factory, abi: factoryAbi, functionName: "getPool", args: [config.token, v3.weth, FEE] }),
     client.readContract({ address: config.token, abi: tokenAbi, functionName: "devWallet" }) as Promise<Address>])
-  const empty = { positions: v3.positions, weth: v3.weth, router: v3.router, quoter: v3.quoter, castFirst, devWallet, pool: null, sqrtPriceX96: 0n, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
+  const empty = { positions: v3.positions, weth: v3.weth, router: v3.router, quoter: v3.quoter, castFirst, devWallet, pool: null, sqrtPriceX96: 0n, tick: 0, liquidity: 0n, poolToken: 0n, poolEth: 0n, mine: [] }
   if (poolAddress === zeroAddress) return empty
   const balance = (token: Address) => client.readContract({ address: token, abi: tokenAbi, functionName: "balanceOf", args: [poolAddress] }) as Promise<bigint>
-  const [[sqrtPriceX96], liquidity, poolToken, poolEth] = await Promise.all([
+  const [[sqrtPriceX96, tick], liquidity, poolToken, poolEth] = await Promise.all([
     client.readContract({ address: poolAddress, abi: poolAbi, functionName: "slot0" }),
     client.readContract({ address: poolAddress, abi: poolAbi, functionName: "liquidity" }),
     balance(config.token), balance(v3.weth)])
-  const pool = { ...empty, pool: poolAddress, sqrtPriceX96, liquidity, poolToken, poolEth }
+  const pool = { ...empty, pool: poolAddress, sqrtPriceX96, tick, liquidity, poolToken, poolEth }
   if (!account) return pool
   // Positions are enumerable NFTs. shortcut: reads the first 50 per wallet; page it if someone holds more.
   const count = await client.readContract({ address: v3.positions, abi: positionsAbi, functionName: "balanceOf", args: [account] })
@@ -90,11 +105,11 @@ export async function readV4Pool(client: PublicClient, config: V4Config, account
   const mine: V4Position[] = []
   for (const id of ids) {
     const p = await client.readContract({ address: v3.positions, abi: positionsAbi, functionName: "positions", args: [id] })
-    // Only this pool's full-range positions; anything else is managed on Uniswap itself.
+    // Any range in this pool: full-range deposits and CAST-only ranges withdraw the same way.
     if (p[2].toLowerCase() !== token0.toLowerCase() || p[3].toLowerCase() !== token1.toLowerCase() || p[4] !== FEE
-      || p[5] !== TICK_LOWER || p[6] !== TICK_UPPER || (p[7] === 0n && p[10] === 0n && p[11] === 0n)) continue
-    const held = amountsOf(p[7], pool), [owedToken, owedEth] = castFirst ? [p[10], p[11]] : [p[11], p[10]]
-    mine.push({ id, liquidity: p[7], token: held.token + owedToken, eth: held.eth + owedEth })
+      || (p[7] === 0n && p[10] === 0n && p[11] === 0n)) continue
+    const range = { tickLower: p[5], tickUpper: p[6] }, held = amountsOf(p[7], pool, range), [owedToken, owedEth] = castFirst ? [p[10], p[11]] : [p[11], p[10]]
+    mine.push({ id, liquidity: p[7], token: held.token + owedToken, eth: held.eth + owedEth, ...range })
   }
   return { ...pool, mine }
 }
@@ -111,6 +126,13 @@ export function addCalls(cast: Address, a: { weth: Address; castFirst: boolean; 
       amount0Desired: amount0, amount1Desired: amount1, amount0Min: withSlippage(amount0), amount1Min: withSlippage(amount1), recipient: a.to, deadline: deadline() }] }),
     encodeFunctionData({ abi: positionsAbi, functionName: "refundETH" }),
   ]
+}
+/** Mint parameters for a one-sided CAST position over `range`; the 1% minimum fails it if the price entered the range meanwhile. */
+export function castOnlyMint(cast: Address, a: { weth: Address; castFirst: boolean; to: Address; amountToken: bigint; tickLower: number; tickUpper: number }) {
+  const [token0, token1] = a.castFirst ? [cast, a.weth] : [a.weth, cast]
+  const [amount0, amount1] = a.castFirst ? [a.amountToken, 0n] : [0n, a.amountToken]
+  return { token0, token1, fee: FEE, tickLower: a.tickLower, tickUpper: a.tickUpper, amount0Desired: amount0, amount1Desired: amount1,
+    amount0Min: withSlippage(amount0), amount1Min: withSlippage(amount1), recipient: a.to, deadline: deadline() }
 }
 /** Withdraws a whole position with its fees: CAST and ETH (unwrapped) go to `to`, and the emptied NFT is burned. */
 export function withdrawCalls(cast: Address, a: { castFirst: boolean; to: Address; id: bigint; liquidity: bigint; minToken: bigint; minEth: bigint }): Hex[] {
