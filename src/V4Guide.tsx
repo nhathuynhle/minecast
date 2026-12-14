@@ -41,7 +41,7 @@ export function V4Guide({ section, onClose, closeLabel = "Back" }: { section: Gu
       <dl className="v4-tiers"><dt>Likes and recasts</dt><dd>Multiplier</dd>{ENGAGEMENT.map(([count, weight]) => <div key={count}><dt>{count}</dt><dd>{weight}</dd></div>)}</dl>
       <ul>
         <li>Followers count when their account is at least 30 days old and has followed you for 7 days. Tiers refresh every Monday at 00:00 UTC.</li>
-        <li>Likes and recasts count once per account, from accounts at least 30 days old other than yours, up to the cohort close at 00:00 UTC. A late cast has less time to collect them.</li>
+        <li>Likes and recasts count once per account, from accounts at least 30 days old other than yours, up to the cohort close at 00:00 UTC. A late cast has less time to collect them. From Day 4 (15 Dec 2026), an account's like or recast counts for one mining cast a day: the first one it reacted to.</li>
         <li>Running a node that worked the day before multiplies your weight by 3.</li>
         <li>Each counted invite adds 10%, up to ×2.</li>
         <li>Followers, engagement, node and invites together stop at ×100. Only the burn boost goes beyond, up to ×200.</li>
