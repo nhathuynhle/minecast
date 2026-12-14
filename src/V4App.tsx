@@ -5,7 +5,7 @@ import { Layers, Radio, Wallet, Vote, RefreshCw, ExternalLink, Check, Loader2, A
 import { addMiniApp, bootFarcaster, composeOnFarcaster, connectFarcasterWallet, ethereumProviderForChain, farcasterFetch, type FarcasterIdentity, type EthereumProvider } from "./lib/farcaster"
 import { createV4Client } from "./lib/v4/client"
 import { deploymentKey, parseV4Config, type V4Config } from "./lib/v4/config"
-import { amountsOf, quoteEth, quoteSwap, readV4Pool, sqrtPriceFor, withSlippage, type V4Pool } from "./lib/v4/liquidity"
+import { amountsOf, castOnlyRange, quoteEth, quoteSwap, readV4Pool, sqrtPriceFor, withSlippage, TICK_LOWER, type V4Pool } from "./lib/v4/liquidity"
 import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, readV4Node, readV4Nodes, claimableDays, readClaimable, type V4Network, type V4Stake, type V4Dao, type V4Governance, type V4Node, type V4NodeRow, type V4Proposal } from "./lib/v4/read"
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
@@ -64,6 +64,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [node, setNode] = useState<V4Node | null>(null)
   const [pool, setPool] = useState<V4Pool | null>(null)
   const [lpToken, setLpToken] = useState("")
+  const [lpOnly, setLpOnly] = useState("")
   const [lpEth, setLpEth] = useState("")
   const [swapBuy, setSwapBuy] = useState(true)
   const [swapIn, setSwapIn] = useState("")
@@ -436,15 +437,20 @@ function ConnectedV4({ config }: { config: V4Config }) {
         {pool && (pool.pool || account?.toLowerCase() === pool.devWallet.toLowerCase()) && <Card title="Liquidity (Uniswap v3)">{pool.pool ? <>
           <dl className="v4-stats"><Stat label="Pool CAST">{tokens(pool.poolToken, 0)}</Stat><Stat label="Pool ETH">{tokens(pool.poolEth, 4)}</Stat>
             <Stat label="ETH per 1M CAST">{tokens(quoteEth(10n ** 24n, pool), 6)}</Stat>
-            <Stat label="Your share">{pool.liquidity > 0n ? (Number(pool.mine.reduce((sum, m) => sum + m.liquidity, 0n) * 100000n / pool.liquidity) / 1000).toFixed(3) : "0"}%</Stat></dl>
+            <Stat label="Your share">{pool.liquidity > 0n ? (Number(pool.mine.reduce((sum, m) => m.tickLower <= pool.tick && pool.tick < m.tickUpper ? sum + m.liquidity : sum, 0n) * 100000n / pool.liquidity) / 1000).toFixed(3) : "0"}%</Stat></dl>
           {pool.mine.length > 0 && <ul className="v4-list">{pool.mine.map(m => <li key={String(m.id)}>
-            <span>#{String(m.id)}<br /><small className="v4-muted">{tokens(m.token, 0)} CAST + {tokens(m.eth, 5)} ETH</small></span>
-            <Button secondary disabled={locked} onClick={() => { const held = amountsOf(m.liquidity, pool); void transact({ kind: "removeLiquidity", positions: pool.positions, castFirst: pool.castFirst,
+            <span>#{String(m.id)}{m.tickLower !== TICK_LOWER ? " (CAST-only range)" : ""}<br /><small className="v4-muted">{tokens(m.token, 0)} CAST + {tokens(m.eth, 5)} ETH</small></span>
+            <Button secondary disabled={locked} onClick={() => { const held = amountsOf(m.liquidity, pool, m); void transact({ kind: "removeLiquidity", positions: pool.positions, castFirst: pool.castFirst,
               to: account!, id: m.id, liquidity: m.liquidity, minToken: withSlippage(held.token), minEth: withSlippage(held.eth) }) }}>Withdraw</Button></li>)}</ul>}
           <label>CAST to add<input inputMode="decimal" placeholder="0.00" value={lpToken} onChange={e => setLpToken(e.target.value.replace(",", "."))} /></label>
           <p className="v4-muted">{AMOUNT.test(lpToken.trim()) ? `Needs ${tokens(quoteEth(parseUnits(lpToken.trim(), 18), pool), 6)} ETH at the current price. ` : ""}In your wallet: {tokens(network.balance)} CAST.</p>
           <Button disabled={locked || !account || !lpToken} onClick={() => void liquidityAction(pool)}>Add liquidity</Button>
           <p className="v4-muted">Each deposit is a full-range position you own (an NFT in your wallet); withdraw it any time with its earned fees. Swaps pay a 1% fee into the pool. If the price moves, you get back a different mix of CAST and ETH.</p>
+          {account?.toLowerCase() === pool.devWallet.toLowerCase() && <details><summary>Add CAST only</summary>
+            <label>CAST to add<input inputMode="decimal" placeholder="0.00" value={lpOnly} onChange={e => setLpOnly(e.target.value.replace(",", "."))} /></label>
+            <Button secondary disabled={locked || !AMOUNT.test(lpOnly.trim())} onClick={() => void transact({ kind: "addCastOnly", positions: pool.positions, weth: pool.weth, castFirst: pool.castFirst,
+              to: account!, amountToken: parseUnits(lpOnly.trim(), 18), ...castOnlyRange(pool.tick, pool.castFirst) }).then(done => { if (done) setLpOnly("") })}>Add CAST only</Button>
+            <p className="v4-muted">Places CAST alone from just above today's price up to about 100 times it. Buyers take it as the price rises and the ETH they pay stays in the position, so it needs no ETH from you. Withdraw it any time from the list above.</p></details>}
         </> : <>
           {/* Uniswap pools are permissionless, so gating this button would protect nothing; the first deposit sets the price. */}
           <p className="v4-muted">The CAST/ETH pool is not open yet. The first deposit opens it and sets the starting price.</p>
