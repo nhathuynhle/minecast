@@ -157,3 +157,25 @@ test('burn destroys the caller\'s own CAST through the token and refuses zero', 
   assert.deepEqual([call.address, call.functionName, call.args, call.label], [config.token, 'burn', [7n], 'Burn CAST'])
   assert.throws(() => actionCall(config, { kind: 'burn', amount: 0n }))
 })
+
+test('CAST-only range: just past the price on the buyers\' side, CAST alone with a 1% minimum, read back as CAST then ETH', async () => {
+  const lp = await loadModule('src/lib/v4/liquidity.ts')
+  const v3 = lp.UNISWAP_V3[8453], to = '0x' + '7'.repeat(40)
+  const up = lp.castOnlyRange(-177285, true), down = lp.castOnlyRange(-177285, false)
+  assert.deepEqual(up, { tickLower: -177200, tickUpper: -177200 + lp.CAST_ONLY_SPAN })
+  assert.deepEqual(down, { tickLower: -177400 - lp.CAST_ONLY_SPAN, tickUpper: -177400 })
+  const call = actionCall(config, { kind: 'addCastOnly', positions: v3.positions, weth: v3.weth, castFirst: true, to, amountToken: 1000n, ...up })
+  assert.deepEqual([call.address, call.functionName, call.value, call.label], [v3.positions, 'mint', undefined, 'Add CAST only'])
+  const m = call.args[0]
+  assert.deepEqual([m.token0, m.token1, m.tickLower, m.tickUpper, m.amount0Desired, m.amount1Desired, m.amount0Min, m.amount1Min, m.recipient],
+    [config.token, v3.weth, up.tickLower, up.tickUpper, 1000n, 0n, 990n, 0n, to])
+  assert.ok(m.deadline > BigInt(Math.floor(Date.now() / 1000)))
+  assert.throws(() => actionCall(config, { kind: 'addCastOnly', positions: v3.positions, weth: v3.weth, castFirst: true, to, amountToken: 0n, ...up }))
+  // Below the range it holds CAST only; once buyers push the price past it, ETH only.
+  const sqrtAt = tick => BigInt(Math.floor(Math.sqrt(1.0001 ** tick) * 2 ** 96))
+  const below = lp.amountsOf(10n ** 24n, { sqrtPriceX96: sqrtAt(-177285), castFirst: true }, up)
+  const above = lp.amountsOf(10n ** 24n, { sqrtPriceX96: sqrtAt(up.tickUpper + 10), castFirst: true }, up)
+  assert.ok(below.token > 0n && below.eth === 0n)
+  assert.ok(above.token === 0n && above.eth > 0n)
+})
+
