@@ -77,6 +77,13 @@ Thay `0xĐịaChỉDistributor` bằng `V4_DISTRIBUTOR_ADDRESS` ở khối Worke
 * 0-1 * * * cd /home/minecast/minecast && flock -n /tmp/minecast-mainnet.lock /usr/bin/node --env-file=/home/minecast/node-mainnet.env research/v4/node/open-worker.mjs >> /home/minecast/worker-mainnet.log 2>&1
 ```
 
+Thông báo hằng ngày (tuỳ chọn): khi `webhookUrl` trong `public/.well-known/farcaster.json` trỏ tới Neynar, thêm vào `crontab -e` để gửi lúc 07:05 (pool ngày mới) và 21:00 giờ VN (số người đào). Script dùng `NEYNAR_API_KEY` trong file env, không có thì dùng `SNAPCHAIN_API_KEY`; log ở `notify.log`.
+
+```
+5 0 * * * cd /home/minecast/minecast && /usr/bin/node --env-file=/home/minecast/node-mainnet.env research/v4/node/notify.mjs open >> /home/minecast/notify.log 2>&1
+0 14 * * * cd /home/minecast/minecast && /usr/bin/node --env-file=/home/minecast/node-mainnet.env research/v4/node/notify.mjs evening >> /home/minecast/notify.log 2>&1
+```
+
 Gửi **0,003 ETH trên Base mainnet** vào địa chỉ ký: nó trả gas kích hoạt và báo cáo hằng ngày. Worker testnet giữ nguyên tới sau launch rồi tắt, vì hai worker cùng dùng một key Neynar.
 
 ## 5. Chuyển app sang mainnet
