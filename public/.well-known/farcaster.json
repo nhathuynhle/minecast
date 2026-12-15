@@ -13,6 +13,7 @@
     "buttonTitle": "Cast to mine your token!",
     "splashImageUrl": "https://minecastfc.xyz/minecast-logo.png",
     "splashBackgroundColor": "#0b0f17",
+    "webhookUrl": "https://api.neynar.com/f/app/6b070aa4-4a4f-4688-a8c0-d16c9e6cfc32/event",
     "requiredCapabilities": [
       "actions.composeCast",
       "wallet.getEthereumProvider"
