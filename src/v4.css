@@ -45,6 +45,7 @@
 .v4-list { list-style: none; padding: 0; margin: .5rem 0; }
 .v4-list li span:last-child { text-align: right; }
 .v4-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #353044; overflow-wrap: anywhere; }
+.v4-list li[aria-current] { color: #c3a3ef; font-weight: 600; }
 .v4-max { background: none; border: 0; color: #c9aafa; font: inherit; font-weight: 600; margin-left: .6rem; padding: .6rem .2rem; cursor: pointer; }
 .v4-max:disabled { opacity: .5; cursor: default; }
 .v4-addresses { display: grid; gap: .4rem; }

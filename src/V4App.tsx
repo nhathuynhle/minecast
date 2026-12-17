@@ -83,6 +83,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
   const [monthInput, setMonthInput] = useState("")
   const [stakeAmount, setStakeAmount] = useState("")
   const [invitees, setInvitees] = useState<{ fid: number; username: string | null; wallet: string; counted: boolean }[]>([])
+  const [top, setTop] = useState<{ month: number; miners: number; top: { fid: number; username: string | null; amount: string; days: number }[] } | null>(null)
   const [castLink, setCastLink] = useState("")
   // ?ref=<wallet> from an invite cast; kept until the first session records it onchain.
   const [invitedBy] = useState<Address | null>(() => {
@@ -139,6 +140,14 @@ function ConnectedV4({ config }: { config: V4Config }) {
       .then(b => { if (live && Array.isArray(b?.invitees)) setInvitees(b.invitees) }).catch(() => {})
     return () => { live = false }
   }, [account, network?.invites])
+  // Public monthly ranking, cached ten minutes at the edge; loads once when the Mine tab opens.
+  useEffect(() => {
+    if (tab !== "mine" || top) return
+    let live = true
+    fetch("/api/v4/mining?action=top").then(r => r.ok ? r.json() : null)
+      .then(b => { if (live && Array.isArray(b?.top)) setTop(b) }).catch(() => {})
+    return () => { live = false }
+  }, [tab, top])
   useEffect(() => {
     const p = provider as EthereumProvider & { on?: (event: string, fn: (...args: any[]) => void) => void; removeListener?: (event: string, fn: (...args: any[]) => void) => void } | null
     const changed = (accounts: string[]) => { sequence.current++; setAccount(accounts[0] && isAddress(accounts[0]) ? getAddress(accounts[0]) : undefined) }
@@ -389,6 +398,11 @@ function ConnectedV4({ config }: { config: V4Config }) {
         <Card title="Burn boost" help={() => setGuide("boost")}><dl className="v4-stats"><Stat label="Level">{network.boostLevel} of 9</Stat><Stat label="Weight and cap">×{(1 + network.boostLevel * 0.2).toFixed(1)}</Stat></dl>
           {network.boostLevel < 9 && <>{network.boostLevel >= network.boostUnlocked && <p className="v4-muted">Level {network.boostLevel + 1} unlocks at {(network.boostLevel + 1) * 10}% of mining released</p>}
             <Button secondary disabled={locked || !account || network.boostLevel >= network.boostUnlocked || network.balance < 10n ** 24n} onClick={() => void transact({ kind: "buyBoost" })}>Burn 1,000,000 for level {network.boostLevel + 1}</Button></>}
+        </Card>
+        <Card title="Top miners this month">{!top ? <p className="v4-muted">Loading…</p> : top.top.length === 0 ? <p className="v4-muted">No rewards published this month yet.</p> : <>
+          <ol className="v4-list">{top.top.map((m, i) => <li key={m.fid} aria-current={m.fid === identity?.fid ? "true" : undefined}>
+            <span>{i + 1}. {m.username ? `@${m.username}` : `FID ${m.fid}`} <small className="v4-muted">{m.days} {m.days === 1 ? "day" : "days"}</small></span><span>{tokens(BigInt(m.amount), 0)}</span></li>)}</ol>
+          <p className="v4-muted">{top.miners} {top.miners === 1 ? "miner has" : "miners have"} earned CAST in {new Date(Date.UTC(Math.floor(top.month / 100), top.month % 100 - 1)).toLocaleString("en", { month: "long", timeZone: "UTC" })}, claimed or not.</p></>}
         </Card>
       </>}
       {tab === "network" && <>
