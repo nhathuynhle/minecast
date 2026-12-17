@@ -179,3 +179,13 @@ test('CAST-only range: just past the price on the buyers\' side, CAST alone with
   assert.ok(above.token === 0n && above.eth > 0n)
 })
 
+
+test('monthly ranking covers the days that start in the month and sums each FID', () => {
+  const launch = 1796947200n // 11 Dec 2026 00:00 UTC
+  assert.deepEqual(state.monthDays(launch, 202612n, 6n), [0n, 1n, 2n, 3n, 4n, 5n, 6n])
+  assert.equal(state.monthDays(launch, 202612n, 40n).at(-1), 20n) // 31 Dec is day 20
+  assert.equal(state.monthDays(launch, 202701n, 40n)[0], 21n)
+  assert.deepEqual(state.monthDays(launch, 202701n, 5n), [])
+  const ranked = state.rankMiners([{ fid: 2n, amount: 5n }, { fid: 1n, amount: 3n }, { fid: 1n, amount: 4n }, { fid: 3n, amount: 0n }])
+  assert.deepEqual(ranked, [{ fid: 1, amount: 7n, days: 2 }, { fid: 2, amount: 5n, days: 1 }])
+})
