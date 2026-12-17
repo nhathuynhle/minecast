@@ -47,6 +47,14 @@ export async function inviteStatusV4(config: V4Config, rows: { fid: number; wall
   })))
 }
 export function identityV4(config: V4Config) { return { protocol: "open-v4-quorum-1", chainId: config.chainId, distributor: config.distributor } }
+// CAST the distributor published for each session (zero until its day is published).
+export async function sessionRewardsV4(config: V4Config, sessions: V4Session[]) {
+  if (!sessions.length) return []
+  const client = serverV4Client(config), d = { address: config.distributor, abi: distributorAbi } as const
+  const rows = await client.multicall({ allowFailure: false, batchSize: 32_768,
+    contracts: sessions.map(s => ({ ...d, functionName: "allocations", args: [BigInt(s.day), getAddress(s.wallet_address)] })) as never }) as unknown as (readonly [bigint, bigint, boolean])[]
+  return rows.map(r => r[1])
+}
 // This month's miners ranked by the CAST the distributor published for them, claimed or not.
 // shortcut: reads every session of the month on each cache miss (three multicalls); move to an event index past ~5,000 sessions a month.
 export async function topMinersV4(config: V4Config) {

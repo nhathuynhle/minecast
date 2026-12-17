@@ -37,6 +37,23 @@ function required(value: string | undefined, name: string): string {
   return value;
 }
 
+// Share cards live in one public Storage bucket, created on first use so no manual setup is needed.
+export function cardUrl(card: string) {
+  return `${required(SUPABASE_URL, "SUPABASE_URL")}/storage/v1/object/public/cards/${card}.png`;
+}
+export async function storeCard(card: string, png: Uint8Array) {
+  const base = required(SUPABASE_URL, "SUPABASE_URL"), key = required(SUPABASE_KEY, "SUPABASE_SERVICE_ROLE_KEY");
+  const auth = { apikey: key, Authorization: `Bearer ${key}` };
+  const upload = () => fetch(`${base}/storage/v1/object/cards/${card}.png`, { method: "POST", headers: { ...auth, "Content-Type": "image/png", "x-upsert": "true" }, body: png });
+  let response = await upload();
+  if (response.status === 400 || response.status === 404) { // the bucket does not exist yet
+    await fetch(`${base}/storage/v1/bucket`, { method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "cards", name: "cards", public: true, file_size_limit: 800000, allowed_mime_types: ["image/png"] }) });
+    response = await upload();
+  }
+  if (!response.ok) throw new Error(`Share card storage failed (${response.status}).`);
+}
+
 export async function supabase(path: string, init: RequestInit = {}) {
   const key = required(SUPABASE_KEY, "SUPABASE_SERVICE_ROLE_KEY");
   const response = await fetch(`${required(SUPABASE_URL, "SUPABASE_URL")}/rest/v1/${path}`, {
