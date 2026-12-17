@@ -1,6 +1,6 @@
-import { json, requireFarcasterUser, requireWallet, supabase } from "../_lib/backend"
+import { cardUrl, json, requireFarcasterUser, requireWallet, storeCard, supabase } from "../_lib/backend"
 import { CastLookupError, castTextKey, lookupMiningCast, requireRecentCast } from "../_lib/mining-cast"
-import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4, inviteStatusV4, topMinersV4 } from "../_lib/v4"
+import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4, inviteStatusV4, sessionRewardsV4, topMinersV4 } from "../_lib/v4"
 
 export const config = { runtime: "edge" }
 const respond = (body: unknown, status = 200) => {
@@ -18,6 +18,28 @@ async function usernames(fids: number[]) {
   } catch { /* keep FIDs */ }
   return names
 }
+// Likes and recasts on these casts, as Neynar counts them now (every reaction, not only those a node counted).
+async function reactionTotals(hashes: string[]) {
+  const key = process.env.NEYNAR_API_KEY
+  let likes = 0, recasts = 0
+  if (!key) return { likes, recasts }
+  for (let i = 0; i < hashes.length; i += 25) {
+    const response = await fetch(`https://api.neynar.com/v2/farcaster/casts?casts=${hashes.slice(i, i + 25).join(",")}`, { headers: { "x-api-key": key }, signal: AbortSignal.timeout(8000) })
+    if (!response.ok) throw Error(`Neynar ${response.status}`)
+    const body = await response.json() as { result?: { casts?: unknown[] }; casts?: unknown[] }
+    for (const cast of (body.result?.casts ?? body.casts ?? []) as { reactions?: { likes_count?: number; recasts_count?: number } }[]) {
+      likes += Number(cast.reactions?.likes_count) || 0; recasts += Number(cast.reactions?.recasts_count) || 0
+    }
+  }
+  return { likes, recasts }
+}
+// A share card the caller drew: a 1200×800 PNG (the 3:2 a mini app embed needs) under 800 KB.
+function isCardPng(png: Uint8Array) {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  return png.length > 33 && png.length <= 800_000 && [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => png[i] === b)
+    && view.getUint32(16) === 1200 && view.getUint32(20) === 800
+}
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 export default async function handler(request: Request) {
   try {
     const deployment = serverV4Config()
@@ -65,6 +87,35 @@ export default async function handler(request: Request) {
         top: top.map(m => ({ fid: m.fid, username: names.get(m.fid) ?? null, amount: m.amount.toString(), days: m.days })) })
       response.headers.set("Cache-Control", "public, max-age=0, s-maxage=600")
       return response
+    }
+    // Public: the page a shared card links to; Farcaster shows its image with a button that opens MineCast with the invite.
+    if (request.method === "GET" && url.searchParams.get("action") === "embed") {
+      const card = url.searchParams.get("card") ?? "", ref = url.searchParams.get("ref") ?? ""
+      if (!/^\d{1,12}\/\d{1,8}$/.test(card) || !/^0x[0-9a-fA-F]{40}$/.test(ref)) return respond({ error: "Invalid share card." }, 400)
+      const app = `${url.origin}/?ref=${ref}`, image = cardUrl(card)
+      const embed = (type: string) => escapeHtml(JSON.stringify({ version: "1", imageUrl: image, button: { title: "Mine with me", action: {
+        type, name: "MineCast", url: app, splashImageUrl: `${url.origin}/minecast-logo.png`, splashBackgroundColor: "#0b0f17" } } }))
+      return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MineCast</title>
+<meta name="fc:miniapp" content="${embed("launch_miniapp")}"><meta name="fc:frame" content="${embed("launch_frame")}">
+<meta property="og:title" content="Mining $CAST on MineCast"><meta property="og:image" content="${escapeHtml(image)}">
+<meta http-equiv="refresh" content="0;url=${escapeHtml(app)}"></head><body><a href="${escapeHtml(app)}">Open MineCast</a></body></html>`,
+        { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300, s-maxage=86400" } })
+    }
+    // Signed-in miner: GET returns the totals a share card shows, POST stores the card the app drew from them.
+    if (url.searchParams.get("action") === "card") {
+      const fid = await requireFarcasterUser(request)
+      if (request.method === "POST") {
+        const png = new Uint8Array(await request.arrayBuffer())
+        if (!isCardPng(png)) return respond({ error: "A share card must be a 1200×800 PNG under 800 KB." }, 400)
+        const card = `${fid}/${Math.floor(Date.now() / 86_400_000)}` // one card per miner per UTC day
+        await storeCard(card, png)
+        return respond({ card })
+      }
+      // shortcut: covers the latest 50 sessions (sessionsV4's page); page through older ones once miners pass that.
+      const sessions = await sessionsV4(deployment, fid), rewards = await sessionRewardsV4(deployment, sessions)
+      const rewarded = sessions.filter((_, i) => rewards[i] > 0n)
+      const { likes, recasts } = await reactionTotals(rewarded.map(s => s.cast_hash))
+      return respond({ ...identityV4(deployment), fid, amount: rewards.reduce((a, b) => a + b, 0n).toString(), casts: rewarded.length, likes, recasts })
     }
     // Public dashboard: one day's mining casts, newest first; no day means the latest day with casts.
     if (request.method === "GET" && url.searchParams.get("action") === "casts") {
