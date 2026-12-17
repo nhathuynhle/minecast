@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { loadModule } from './v4-test-loader.mjs'
 
 const backendMock = 'export const json = (x,s=200) => Response.json(x,{status:s});' +
-  ['requireFarcasterUser','requireWallet','supabase'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Backend.'+k+'(...a);').join('')
-const v4Mock = ['serverV4Config','gateV4','scopeV4','sessionsV4','identityV4','inviteStatusV4'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Intake.'+k+'(...a);').join('') +
+  ['requireFarcasterUser','requireWallet','supabase','cardUrl','storeCard'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Backend.'+k+'(...a);').join('')
+const v4Mock = ['serverV4Config','gateV4','scopeV4','sessionsV4','identityV4','inviteStatusV4','sessionRewardsV4','topMinersV4'].map(k => 'export const '+k+'=(...a)=>globalThis.v4Intake.'+k+'(...a);').join('') +
   'export const sessionColumns="id,fid,wallet_address,cast_hash,day,started_at,ends_at";'
 const { default: handler } = await loadModule('api/v4/mining.ts', { '../_lib/backend': backendMock, '../_lib/v4': v4Mock })
 const realFetch = globalThis.fetch, oldKey = process.env.NEYNAR_API_KEY
@@ -161,4 +161,36 @@ test('a cast repeating the first 10 letters or digits of an earlier cast today i
   const r=await handler(req({castHash:cast.hash}));assert.equal(r.status,409);assert.match((await r.json()).error,/repeats one posted earlier/)
   cast.hash='0x'+'5'.repeat(40);cast.text='1234567891011'
   assert.equal((await handler(req({castHash:cast.hash}))).status,201)
+})
+
+test('top miners: ten at most, with names, cached at the edge',async()=>{
+  const ranked=Array.from({length:12},(_,i)=>({fid:i+1,amount:BigInt(100-i),days:1}))
+  globalThis.v4Intake.topMinersV4=async()=>({month:202612n,ranked})
+  globalThis.fetch=async url=>{assert.match(String(url),/user\/bulk\?fids=1,2,/);return Response.json({users:[{fid:1,username:'alice'}]})}
+  const r=await handler(new Request('https://app.test/api/v4/mining?action=top'))
+  assert.match(r.headers.get('cache-control'),/s-maxage=600/)
+  const b=await r.json()
+  assert.equal(b.month,202612);assert.equal(b.miners,12);assert.equal(b.top.length,10)
+  assert.deepEqual(b.top[0],{fid:1,username:'alice',amount:'100',days:1});assert.equal(b.top[1].username,null)
+})
+test('share card: signed-in totals, a checked 1200x800 PNG, and a public embed that carries the invite',async()=>{
+  const card=(auth,init={})=>new Request('https://app.test/api/v4/mining?action=card',{...init,headers:{...(auth?{authorization:'Bearer test'}:{}),...init.headers}})
+  assert.equal((await handler(card(false))).status,401)
+  rows=[{day:1,wallet_address:wallet,cast_hash:'0x'+'a'.repeat(40)},{day:2,wallet_address:wallet,cast_hash:'0x'+'b'.repeat(40)}]
+  globalThis.v4Intake.sessionRewardsV4=async(_,list)=>list.map(r=>r.day===1?5n:0n)
+  globalThis.fetch=async url=>{assert.match(String(url),new RegExp('casts\\?casts=0x'+'a'.repeat(40)+'$'));return Response.json({result:{casts:[{reactions:{likes_count:7,recasts_count:2}}]}})}
+  assert.deepEqual(await (await handler(card(true))).json(),{...identity,fid:42,amount:'5',casts:1,likes:7,recasts:2})
+  const png=new Uint8Array(40);png.set([137,80,78,71,13,10,26,10]);const view=new DataView(png.buffer);view.setUint32(16,1200);view.setUint32(20,800)
+  const stored=[];globalThis.v4Backend.storeCard=async(id,bytes)=>{stored.push([id,bytes.length])}
+  const bad=png.slice();new DataView(bad.buffer).setUint32(20,630)
+  assert.equal((await handler(card(true,{method:'POST',body:bad}))).status,400);assert.equal(stored.length,0)
+  const saved=await (await handler(card(true,{method:'POST',body:png}))).json()
+  assert.match(saved.card,/^42\/\d+$/);assert.deepEqual(stored,[[saved.card,40]])
+  globalThis.v4Backend.cardUrl=id=>'https://store.test/cards/'+id+'.png'
+  const page=await (await handler(new Request('https://app.test/api/v4/mining?action=embed&card='+saved.card+'&ref='+wallet))).text()
+  const embed=JSON.parse(page.match(/name="fc:miniapp" content="([^"]+)"/)[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&'))
+  assert.equal(embed.imageUrl,'https://store.test/cards/'+saved.card+'.png')
+  assert.deepEqual([embed.button.action.type,embed.button.action.url],['launch_miniapp','https://app.test/?ref='+wallet])
+  assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=embed&card=../x&ref='+wallet))).status,400)
+  assert.equal((await handler(new Request('https://app.test/api/v4/mining?action=embed&card=42/1&ref=javascript:x'))).status,400)
 })
