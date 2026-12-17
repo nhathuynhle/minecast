@@ -10,6 +10,7 @@ import { readV4Network, readV4Day, readV4Stake, readV4Dao, readV4Governance, rea
 import { executeV4Action, confirmV4Transaction, friendlyV4Error, isRejection, type PendingV4Tx, type TxProgress, type V4Action } from "./lib/v4/transactions"
 import { countdown, miningPhase, phaseDeadline, monthAt, monthStart, previousMonth, tokens, validMonth, DAY, type V4Session, type MiningDay, type MiningPhase } from "./lib/v4/state"
 import { useLiveStats } from "./lib/v4/use-live-stats"
+import { drawShareCard } from "./lib/v4/share-card"
 import { V4Guide, type GuideSection } from "./V4Guide"
 import "./v4.css"
 
@@ -285,11 +286,30 @@ function ConnectedV4({ config }: { config: V4Config }) {
       await transact({ kind, amount })
     } catch (e) { setTx({ status: "error", message: friendlyV4Error(e) }) }
   }
-  async function shareInvite() {
+  // Shares the miner's results as a card that opens MineCast with their invite; with no reward yet, the plain invite.
+  async function shareResults() {
     if (!account) return
     const link = `${window.location.origin}/?ref=${account}`
-    const shared = await composeOnFarcaster("No reason to cast lately? Here's one: your casts can mine $CAST.\n\nThe more real people react to a cast, the more it earns, every day on Base. Good posts get rewarded and Farcaster gets better for everyone.\n\nCome mine with me 👇", link)
-    if (shared.status === "posted") return setInviteNote("Invite posted")
+    let text = "No reason to cast lately? Here's one: your casts can mine $CAST.\n\nThe more real people react to a cast, the more it earns, every day on Base. Good posts get rewarded and Farcaster gets better for everyone.\n\nCome mine with me 👇", embed = link
+    if (identity) try {
+      setInviteNote("Drawing your card…")
+      const stats = await (await farcasterFetch("/api/v4/mining?action=card", { signal: AbortSignal.timeout(20000) })).json()
+      const amount = BigInt(stats?.amount ?? 0), reactions = Number(stats.likes) + Number(stats.recasts)
+      if (amount > 0n) {
+        const rank = top?.top.findIndex(m => m.fid === identity.fid) ?? -1
+        const png = await drawShareCard({ username: identity.username, amount, casts: stats.casts, reactions, rank: rank >= 0 ? rank + 1 : undefined,
+          month: top ? new Date(Date.UTC(Math.floor(top.month / 100), top.month % 100 - 1)).toLocaleString("en", { month: "long", timeZone: "UTC" }) : undefined })
+        const saved = await farcasterFetch("/api/v4/mining?action=card", { method: "POST", headers: { "Content-Type": "image/png" }, body: png, signal: AbortSignal.timeout(20000) })
+        const { card } = await saved.json()
+        if (saved.ok && typeof card === "string") {
+          text = `My casts have mined ${tokens(amount, 0)} $CAST so far, from ${reactions.toLocaleString("en-US")} likes and recasts on ${stats.casts} ${stats.casts === 1 ? "cast" : "casts"}.\n\nGood posts earn on MineCast. Come mine with me 👇`
+          embed = `${window.location.origin}/api/v4/mining?action=embed&card=${card}&ref=${account}`
+        }
+      }
+    } catch { /* the plain invite still goes out */ }
+    setInviteNote("")
+    const shared = await composeOnFarcaster(text, embed)
+    if (shared.status === "posted") return setInviteNote("Shared")
     if (shared.status !== "unavailable") return
     try { await navigator.clipboard.writeText(link); setInviteNote("Invite link copied") } catch { setInviteNote(link) }
   }
@@ -393,7 +413,7 @@ function ConnectedV4({ config }: { config: V4Config }) {
           {invitees.length > 0 && <ul className="v4-list">{invitees.map(i => <li key={i.wallet}><span>{i.username ? `@${i.username}` : `FID ${i.fid}`}</span>
             <span className="v4-muted">{i.counted ? "Counted" : "Not counted yet"}</span></li>)}</ul>}
           {network.inviter !== zeroAddress && <p className="v4-muted">Invited by {short(network.inviter)}</p>}
-          <Button secondary disabled={!account} onClick={() => void shareInvite()}><Send size={17} />{inviteNote || "Share invite link"}</Button>
+          <Button secondary disabled={!account || inviteNote === "Drawing your card…"} onClick={() => void shareResults()}><Send size={17} />{inviteNote || "Share my mining"}</Button>
         </Card>
         <Card title="Burn boost" help={() => setGuide("boost")}><dl className="v4-stats"><Stat label="Level">{network.boostLevel} of 9</Stat><Stat label="Weight and cap">×{(1 + network.boostLevel * 0.2).toFixed(1)}</Stat></dl>
           {network.boostLevel < 9 && <>{network.boostLevel >= network.boostUnlocked && <p className="v4-muted">Level {network.boostLevel + 1} unlocks at {(network.boostLevel + 1) * 10}% of mining released</p>}
