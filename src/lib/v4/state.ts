@@ -33,6 +33,23 @@ export function monthAt(timestamp: bigint): bigint {
 }
 export function previousMonth(month: bigint): bigint { return month % 100n === 1n ? (month / 100n - 1n) * 100n + 12n : month - 1n }
 export function monthStart(month: bigint): bigint { return BigInt(Date.UTC(Number(month / 100n), Number(month % 100n) - 1, 1) / 1000) }
+/** Mining days that start in `month` (UTC), as the distributor files them, up to `today`. */
+export function monthDays(launch: bigint, month: bigint, today: bigint): bigint[] {
+  const start = monthStart(month), next = monthStart(month % 100n === 12n ? month + 89n : month + 1n)
+  const days: bigint[] = []
+  for (let day = start > launch ? (start - launch + DAY - 1n) / DAY : 0n; day <= today && launch + day * DAY < next; day++) days.push(day)
+  return days
+}
+/** Published allocations summed per FID, largest first; zero rows (no reward) are left out. */
+export function rankMiners(rows: readonly { fid: bigint; amount: bigint }[]) {
+  const byFid = new Map<number, { fid: number; amount: bigint; days: number }>()
+  for (const r of rows) {
+    if (r.amount === 0n) continue
+    const e = byFid.get(Number(r.fid)) ?? { fid: Number(r.fid), amount: 0n, days: 0 }
+    e.amount += r.amount; e.days++; byFid.set(e.fid, e)
+  }
+  return [...byFid.values()].sort((a, b) => a.amount === b.amount ? a.fid - b.fid : a.amount > b.amount ? -1 : 1)
+}
 export function validMonth(value: string): boolean { return /^\d{6}$/.test(value) && Number(value.slice(4)) >= 1 && Number(value.slice(4)) <= 12 }
 export function tokens(value: bigint, decimals = 2): string {
   const whole = value / 10n ** 18n
