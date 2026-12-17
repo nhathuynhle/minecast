@@ -1,9 +1,9 @@
-import { createPublicClient, fallback, getAddress, http, type Chain } from "viem"
+import { createPublicClient, fallback, getAddress, http, type Address, type Chain } from "viem"
 import { base, baseSepolia } from "viem/chains"
-import { distributorAbi } from "../../src/lib/v4/abi"
+import { distributorAbi, tokenAbi } from "../../src/lib/v4/abi"
 import { parseV4Config, type V4Config } from "../../src/lib/v4/config"
 import { readV4Network } from "../../src/lib/v4/read"
-import { type V4Session } from "../../src/lib/v4/state"
+import { DAY, monthAt, monthDays, rankMiners, type V4Session } from "../../src/lib/v4/state"
 import { supabase } from "./backend"
 
 export function serverV4Config() {
@@ -47,3 +47,17 @@ export async function inviteStatusV4(config: V4Config, rows: { fid: number; wall
   })))
 }
 export function identityV4(config: V4Config) { return { protocol: "open-v4-quorum-1", chainId: config.chainId, distributor: config.distributor } }
+// This month's miners ranked by the CAST the distributor published for them, claimed or not.
+// shortcut: reads every session of the month on each cache miss (three multicalls); move to an event index past ~5,000 sessions a month.
+export async function topMinersV4(config: V4Config) {
+  const client = serverV4Client(config), d = { address: config.distributor, abi: distributorAbi } as const
+  const read = async (contracts: object[]) => contracts.length ? await client.multicall({ contracts: contracts as never, allowFailure: false, batchSize: 32_768 }) as unknown[] : []
+  const [block, launch] = await Promise.all([client.getBlock(), client.readContract({ address: config.token, abi: tokenAbi, functionName: "launchTime" })])
+  const month = monthAt(block.timestamp)
+  const days = block.timestamp < launch ? [] : monthDays(launch, month, (block.timestamp - launch) / DAY)
+  const counts = await read(days.map(day => ({ ...d, functionName: "sessionCount", args: [day] }))) as bigint[]
+  const slots = days.flatMap((day, i) => Array.from({ length: Number(counts[i]) }, (_, j) => [day, BigInt(j)] as const))
+  const wallets = await read(slots.map(([day, j]) => ({ ...d, functionName: "sessionWallet", args: [day, j] }))) as Address[]
+  const rows = await read(slots.map(([day], k) => ({ ...d, functionName: "allocations", args: [day, wallets[k]] }))) as (readonly [bigint, bigint, boolean])[]
+  return { month, ranked: rankMiners(rows.map(([fid, amount]) => ({ fid, amount }))) }
+}
