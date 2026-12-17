@@ -1,6 +1,6 @@
 import { json, requireFarcasterUser, requireWallet, supabase } from "../_lib/backend"
 import { CastLookupError, castTextKey, lookupMiningCast, requireRecentCast } from "../_lib/mining-cast"
-import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4, inviteStatusV4 } from "../_lib/v4"
+import { serverV4Config, gateV4, scopeV4, sessionsV4, sessionColumns, identityV4, inviteStatusV4, topMinersV4 } from "../_lib/v4"
 
 export const config = { runtime: "edge" }
 const respond = (body: unknown, status = 200) => {
@@ -55,6 +55,15 @@ export default async function handler(request: Request) {
       const names = await usernames(invited.map(r => r.fid))
       const response = respond({ ...identityV4(deployment), invitees: invited.map(r => ({ fid: r.fid, username: names.get(r.fid) ?? null, wallet: r.wallet_address, counted: r.counted })) })
       response.headers.set("Cache-Control", "public, max-age=0, s-maxage=60")
+      return response
+    }
+    // Public: this month's top ten miners and how many earned a reward.
+    if (request.method === "GET" && url.searchParams.get("action") === "top") {
+      const { month, ranked } = await topMinersV4(deployment), top = ranked.slice(0, 10)
+      const names = await usernames(top.map(m => m.fid))
+      const response = respond({ ...identityV4(deployment), month: Number(month), miners: ranked.length,
+        top: top.map(m => ({ fid: m.fid, username: names.get(m.fid) ?? null, amount: m.amount.toString(), days: m.days })) })
+      response.headers.set("Cache-Control", "public, max-age=0, s-maxage=600")
       return response
     }
     // Public dashboard: one day's mining casts, newest first; no day means the latest day with casts.
